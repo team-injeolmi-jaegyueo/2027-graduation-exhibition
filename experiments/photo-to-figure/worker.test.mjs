@@ -133,6 +133,8 @@ test('planJobs: 실패는 정해진 횟수까지, 오래된 pending 은 다시, 
   const now = Date.parse('2026-11-29T02:00:00Z');
   const plan = (toy) => planJobs([row(A, 'photo', 'ready'), { ...row(A, 'toy_2d', 'ready'), ...toy }], { now, maxAttempts: 2 });
   assert.deepEqual(plan({ status: 'failed', meta: { attempts: 1 } }).map((j) => j.attempt), [2]);
+  // 실패 직후(2분 안)는 기다림
+  assert.deepEqual(plan({ status: 'failed', meta: { attempts: 1 }, updated_at: '2026-11-29T01:59:30Z' }), []);
   assert.deepEqual(plan({ status: 'failed', meta: { attempts: 2 } }), []);
   assert.deepEqual(plan({ status: 'pending', meta: { attempts: 1 }, updated_at: '2026-11-29T01:55:00Z' }), []);
   assert.deepEqual(plan({ status: 'pending', meta: { attempts: 1 }, updated_at: '2026-11-29T01:40:00Z' }).map((j) => j.attempt), [2]);
@@ -190,16 +192,17 @@ test('실제 경로: 사진 → 토이 이미지 → 3D 를 Storage·participant
   } finally { f.server.close(); }
 });
 
-test('OpenAI 실패는 failed 와 오류를 남기고, 다음 훑기에서 한 번 더 시도', async () => {
+test('OpenAI 실패는 failed 와 오류를 남기고, 기다린 뒤 다음 훑기에서 한 번 더 시도', async () => {
   const f = await fakeServer({ openaiStatus: 500, buckets: ['participant-media'] });
   const { master, mockModel } = await files();
   try {
     f.put({ participant_id: A, kind: 'photo', status: 'ready', data: PHOTO, meta: {} });
     const run = (job) => processJob(job, { store: f.store, cfg: f.cfg, mock: false, master, mockModel, log: () => {} });
-    const opts = { store: f.store, since: null, inFlight: new Set(), concurrency: 1, plan: { maxAttempts: 2 }, run };
+    const opts = { store: f.store, since: null, inFlight: new Set(), concurrency: 1, plan: { maxAttempts: 2, retryMs: 0 }, run };
     await Promise.all(await tick(opts));
     let toy = f.media.get(`${A}:toy_2d`);
     assert.equal(toy.status, 'failed');
+    assert.deepEqual(await tick({ ...opts, plan: { maxAttempts: 2 } }), []); // 기본값이면 실패 직후엔 다시 안 함
     assert.match(toy.error, /HTTP 500/);
     assert.equal(toy.meta.attempts, 1);
     await Promise.all(await tick(opts));

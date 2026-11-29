@@ -132,7 +132,7 @@ model_3d: pending ─▶ Tripo 3D (토이 이미지로) ─▶ …/model_3d.glb 
 
 - **저장 위치**: Supabase Storage 비공개 버킷 `participant-media`(없으면 처음 실행 때 만듦). `participant_media` 행에는 `storage_path`와 `meta.url`(서명 URL, 기본 30일 유효)·`meta.url_expires_at`·`seconds`·`attempts`·토큰/크레딧이 들어갑니다.
 - **키오스크·관리자 페이지에서 쓰기**: 기존 `Participants.media(id, 'toy_2d')`(`kiosk_media_get`)가 `meta`를 돌려주므로 `meta.url`을 `<img>`·3D 뷰어에 그대로 쓰면 됩니다. DB 함수나 장치 키는 바꾸지 않았습니다. `status`가 `pending`이면 만드는 중, `failed`면 `error`에 이유가 있습니다.
-- **실패**: 실패하면 `failed`로 남기고 다음 확인 때 한 번 더 시도합니다(`FIGURE_MAX_ATTEMPTS`, 기본 2회). 생성기가 도중에 꺼져 `pending`으로 남은 것은 10분 뒤 다시 시도합니다. 3D가 실패해도 토이 이미지는 그대로 씁니다.
+- **실패**: 실패하면 `failed`로 남기고 2분 뒤(`FIGURE_RETRY_SEC`) 한 번 더 시도합니다(`FIGURE_MAX_ATTEMPTS`, 기본 2회). 횟수를 다 쓴 건은 원인(예: Tripo 크레딧 부족)을 해결한 뒤 `FIGURE_MAX_ATTEMPTS=3`처럼 올려 실행하면 한 번 더 시도합니다. 생성기가 도중에 꺼져 `pending`으로 남은 것은 10분 뒤 다시 시도합니다. 3D가 실패해도 토이 이미지는 그대로 씁니다.
 - **비용 보호**: 기본으로 오늘 0시 이후 등록한 사진만 만듭니다. 예전 사진까지 만들려면 `--since 2026-11-25`. 돌리기 전에 `--dry-run`으로 무엇을 만들지 먼저 봅니다.
 - **키**: OpenAI·Tripo·Supabase secret 키 모두 이 PC의 `.env`에만 있습니다. 사진은 DB에서 읽어 메모리에서만 쓰고 이 PC에 파일로 남기지 않습니다.
 
@@ -160,11 +160,11 @@ node experiments/photo-to-figure/worker.mjs                      # 전시 중: �
 | 서버가 `.env`·`local-data/`·상위 경로를 막는지 | 통과 (404) |
 | 생성기 (가짜 Supabase REST·Storage + 가짜 OpenAI·Tripo): 할 일 고르기, pending→ready 저장, 서명 URL, 실패 재시도·횟수 제한, 오래된 pending 재시도, 동시 처리 제한, 모의 모드 | `node --test` 통과 (전체 16개) |
 | 생성기 실행 파일 (가짜 Supabase): 키 없을 때 안내, `--dry-run`, 모의 `--once`로 버킷 생성→업로드→ready, 오늘 이전 사진 건너뜀 | 통과 |
-| 팀 Supabase에 실제 연결 (secret 키, Storage 버킷·서명 URL) | **미검증** — secret 키 필요 |
-| 실제 OpenAI 이미지 생성 | **미검증** — API 키 필요 |
+| 팀 Supabase에 실제 연결 (secret 키, Storage 버킷·서명 URL) | 2026-11-29 통과 — 입구 등록 → 모의·실제 `toy_2d` 저장, 서명 URL 로그인 없이 200, 서명 없는 공개 경로 400 |
+| 실제 OpenAI 이미지 생성 (① `images`, `gpt-image-2.6-sunburst`, high, 생성기 경유) | 2026-11-29 통과 — 33.4초, 1024×1536 PNG 1.7MB. 토큰: 입력 2,825(이미지 2,244·글자 581), 출력 이미지 1,372. 마스터의 얼굴·재질·배경을 유지하고 체험자 머리·옷·이어폰을 반영함. 비용은 OpenAI 사용량 화면에서 확인 |
 | ChatGPT 결과와 ①·② 결과 비교 | **미검증** |
 | ②에서 `gpt-image-2.6-sunburst`를 도구 모델로 쓸 수 있는지 | **미검증** — API 참조에는 있으나 도구 가이드에는 2.5까지만 나옴. 오류 나면 `OPENAI_IMAGE_MODEL=gpt-image-2.5-sunburst` |
-| 실제 Tripo 변환·`.glb` 품질 | **미검증** — API 키 필요 |
+| 실제 Tripo 변환·`.glb` 품질 | **미검증** — 키는 동작(인증 통과), 2026-11-29 크레딧 0이라 `code 2010 not enough credit`로 실패 |
 | 소요 시간·1인당 비용 | **미검증** |
 
 ## 한계 / 다음 결정

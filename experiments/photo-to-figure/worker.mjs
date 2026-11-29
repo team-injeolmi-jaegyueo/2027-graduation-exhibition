@@ -21,7 +21,7 @@ const OBJECT = { toy_2d: 'toy_2d.png', model_3d: 'model_3d.glb' };
 
 // ---------- 무엇을 만들지 정하기 (DB 행 → 할 일 목록) ----------
 // rows: participant_media 행 (data 제외). 반환: [{ participantId, kind, attempt }] 사진이 먼저 등록된 순서
-export function planJobs(rows, { now = Date.now(), staleMs = 10 * 60_000, maxAttempts = 2, with3d = true } = {}) {
+export function planJobs(rows, { now = Date.now(), staleMs = 10 * 60_000, retryMs = 2 * 60_000, maxAttempts = 2, with3d = true } = {}) {
   const byId = new Map();
   for (const r of rows) {
     if (!byId.has(r.participant_id)) byId.set(r.participant_id, {});
@@ -31,7 +31,8 @@ export function planJobs(rows, { now = Date.now(), staleMs = 10 * 60_000, maxAtt
   const due = (row) => {
     if (!row) return 1;
     const attempts = Number(row.meta?.attempts) || 1;
-    if (row.status === 'failed') return attempts < maxAttempts ? attempts + 1 : 0;
+    // 실패는 바로 다시 하지 않고 retryMs 뒤에 (크레딧 부족·일시 장애가 5초 만에 풀리지는 않으므로)
+    if (row.status === 'failed') return attempts < maxAttempts && now - Date.parse(row.updated_at) >= retryMs ? attempts + 1 : 0;
     // 생성기가 도중에 꺼져 pending 으로 남은 것은 오래되면 다시
     if (row.status === 'pending') return now - Date.parse(row.updated_at) > staleMs && attempts < maxAttempts ? attempts + 1 : 0;
     return 0;
@@ -146,7 +147,11 @@ async function main() {
   const with3d = !a['skip-3d'] && process.env.FIGURE_SKIP_3D !== '1';
   const concurrency = Math.max(1, Number(process.env.FIGURE_CONCURRENCY || 2));
   const pollMs = Math.max(1000, Number(process.env.FIGURE_POLL_SEC || 5) * 1000);
-  const plan = { with3d, maxAttempts: Math.max(1, Number(process.env.FIGURE_MAX_ATTEMPTS || 2)) };
+  const plan = {
+    with3d,
+    maxAttempts: Math.max(1, Number(process.env.FIGURE_MAX_ATTEMPTS || 2)),
+    retryMs: Math.max(0, Number(process.env.FIGURE_RETRY_SEC ?? 120)) * 1000,
+  };
   const since = a.since ? new Date(a.since).toISOString() : startOfToday();
 
   if (!sc.url || !sc.key) stop(`SUPABASE_URL 과 SUPABASE_SECRET_KEY 가 필요합니다. ${path.relative(process.cwd(), envFile)} 에 넣으세요 (.env.example 참고).`);
