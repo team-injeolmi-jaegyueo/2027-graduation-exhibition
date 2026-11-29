@@ -1,0 +1,16 @@
+{
+  "name": "photo-to-figure",
+  "private": true,
+  "type": "module",
+  "description": "체험자 사진 → 토이 이미지(OpenAI) → 3D(Tripo) 생성기. 3D는 Draco로 압축해 저장 (#23)",
+  "scripts": {
+    "worker": "node worker.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "draco3dgltf": "1.5.9"
+  }
+}

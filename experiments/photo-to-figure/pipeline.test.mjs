@@ -63,7 +63,8 @@ function mockServer({ taskStates = ['queued', 'running', 'success'], openaiStatu
   });
   return new Promise((r) => server.listen(0, () => {
     const base = `http://localhost:${server.address().port}`;
-    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2' });
+    // 가짜 서버의 GLB 는 진짜 GLB 가 아니라 압축을 끔 (압축은 glb.test.mjs)
+    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2', FIGURE_GLB_COMPRESS: 'none' });
     r({ server, cfg, seen });
   }));
 }
@@ -90,7 +91,7 @@ test('사진 → 이미지 → 3D 전체 흐름', async () => {
     assert.match(seen.edits.prompt, /^Create one new character/);
     // Tripo: 업로드 토큰으로 작업 생성
     assert.equal(seen.upload.auth, 'Bearer tsk-test');
-    assert.deepEqual(seen.task, { input: 'file_abc', model: 'v3.1-20260211', texture: true, pbr: true, texture_quality: 'standard', face_limit: 50000 });
+    assert.deepEqual(seen.task, { input: 'file_abc', model: 'v3.1-20260211', texture: true, pbr: true, texture_quality: 'standard' });
     assert.equal(seen.polls, 3);
     assert.equal((await readFile(path.join(out, 'model.glb'), 'utf8')), 'glTF-binary');
     assert.deepEqual(await readFile(path.join(out, 'figure.png')), PNG);
@@ -186,9 +187,11 @@ test('지원하지 않는 형식 거부', () => {
   assert.throws(() => mimeOf('a.heic'), /지원하지 않는/);
 });
 
-test('TRIPO_FACE_LIMIT·TRIPO_COMPRESS 를 작업 요청에 넣고, 0이면 면 수 제한을 뺀다', () => {
-  assert.equal(config({}).tripoFaceLimit, 50000);
+test('면 수 제한은 기본 없음, TRIPO_FACE_LIMIT·TRIPO_COMPRESS 로 켬, 받은 GLB 는 기본 Draco 압축', () => {
+  assert.equal(config({}).tripoFaceLimit, null);
   assert.equal(config({}).tripoCompress, null);
+  assert.equal(config({}).glbCompress, 'draco');
+  assert.equal(config({ FIGURE_GLB_COMPRESS: 'none' }).glbCompress, 'none');
   assert.equal(config({ TRIPO_FACE_LIMIT: '0' }).tripoFaceLimit, null);
   assert.equal(config({ TRIPO_FACE_LIMIT: '30000', TRIPO_COMPRESS: 'geometry' }).tripoFaceLimit, 30000);
   assert.equal(config({ TRIPO_COMPRESS: 'geometry' }).tripoCompress, 'geometry');

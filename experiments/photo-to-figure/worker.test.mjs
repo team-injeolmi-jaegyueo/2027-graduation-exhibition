@@ -9,6 +9,8 @@ import path from 'node:path';
 import { config } from './pipeline.mjs';
 import { storeConfig, createStore } from './store.mjs';
 import { planJobs, processJob, tick } from './worker.mjs';
+import { tinyGlb } from './glb.test.mjs';
+import { countVertices } from './glb.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 const GLB = Buffer.from('glTF-binary');
@@ -102,7 +104,7 @@ function fakeServer({ openaiStatus = 200, tripoState = 'success', buckets = [] }
 
   return new Promise((r) => server.listen(0, () => {
     const base = `http://localhost:${server.address().port}`;
-    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2' });
+    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2', FIGURE_GLB_COMPRESS: 'none' });
     const store = createStore(storeConfig({ SUPABASE_URL: base + '/', SUPABASE_SECRET_KEY: 'sb_secret_test' }));
     r({ server, base, cfg, store, media, objects, seen, put });
   }));
@@ -258,5 +260,35 @@ test('동시 처리 수를 넘기지 않고, 진행 중인 것은 다시 잡지 
     gates[0]();
     await new Promise((r) => setImmediate(r));
     assert.equal((await tick(opts)).length, 1);
+  } finally { f.server.close(); }
+});
+
+test('3D 는 Draco 로 압축해 올리고, 압축할 수 없는 파일이면 원본을 올린다', async () => {
+  const f = await fakeServer({ buckets: ['participant-media'] });
+  const { master } = await files();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p2f-glb-'));
+  const real = path.join(dir, 'real.glb'), broken = path.join(dir, 'broken.glb');
+  await writeFile(real, await tinyGlb());
+  await writeFile(broken, GLB);
+  try {
+    const cfg = { ...f.cfg, glbCompress: 'draco' };
+    for (const [id, mockModel] of [[A, real], [B, broken]]) {
+      f.put({ participant_id: id, kind: 'photo', status: 'ready', data: PHOTO, meta: {} });
+      f.put({ participant_id: id, kind: 'toy_2d', status: 'ready', storage_path: `${id}/toy_2d.png`, meta: {} });
+      f.objects.set(`participant-media/${id}/toy_2d.png`, { buf: PNG, type: 'image/png' });
+      await processJob({ participantId: id, kind: 'model_3d', attempt: 1 }, { store: f.store, cfg, mock: true, master, mockModel, log: () => {} });
+    }
+    const ok = f.media.get(`${A}:model_3d`);
+    assert.equal(ok.status, 'ready');
+    assert.equal(ok.meta.compression, 'draco-hq');
+    const up = f.objects.get(`participant-media/${A}/model_3d.glb`).buf;
+    assert.equal(ok.meta.bytes, up.length);
+    assert.equal(await countVertices(up), 3); // 압축본을 다시 풀 수 있고 정점 수 그대로
+
+    const fallback = f.media.get(`${B}:model_3d`);
+    assert.equal(fallback.status, 'ready'); // 압축 실패해도 3D 는 저장
+    assert.equal(fallback.meta.compression, null);
+    assert.ok(fallback.meta.compress_error);
+    assert.deepEqual(f.objects.get(`participant-media/${B}/model_3d.glb`).buf, GLB);
   } finally { f.server.close(); }
 });
