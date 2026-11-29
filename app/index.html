@@ -962,6 +962,10 @@
   .rs-fig { position: absolute; left: 83px; top: 201px; width: 520px; height: 780px; opacity: 0; transform: translateY(30px); transition: opacity .8s ease .2s, transform 1s cubic-bezier(.2,.8,.2,1) .2s; }
   .res.show .rs-fig { opacity: 1; transform: none; }
   .rs-fig img, .rs-robot { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* 체험자 3D 모델(#74)이 있으면 그림 대신 캔버스 — 로봇 재질·스캔 높이는 3D 안에서 그림 */
+  .rs-fig .rs-3d { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+  .rs-fig.has3d .rs-3d { display: block; }
+  .rs-fig.has3d > img, .rs-fig.has3d .rs-robot { display: none; }
   /* 로봇 재질 = 같은 몸에 흰 플라스틱 + 푸른 이음새 + 패널 선. 발끝부터 --cut 높이만큼만 보임 */
   .rs-robot { clip-path: inset(var(--cut, 100%) 0 0 0); }
   .rs-robot img { filter: grayscale(1) brightness(1.75) contrast(1.05); }
@@ -2437,6 +2441,7 @@
     <div class="rs-fig" id="rsFig">
       <img src="../assets/images/badge/human-me.png" alt="지원자 3D 모델" />
       <div class="rs-robot"><img src="../assets/images/badge/human-me.png" alt="" /><i class="tint"></i><i class="panel"></i><i class="shine"></i></div>
+      <canvas class="rs-3d" id="rsCanvas" aria-hidden="true"></canvas>
       <div class="rs-scan"></div>
     </div>
     <div class="rs-card"><p class="lab">배정 직무</p><h2 id="rsJob"><span></span><i class="rs-caret"></i></h2></div>
@@ -3172,7 +3177,7 @@
     clearTimeout(nfcTimer);
     nfcDlg.classList.remove('closing', 'wide');
     nfcSet('wait', '지원자님의 카드를 태그해주세요');
-    document.getElementById('nfcSkip').hidden = !!PS.ready;   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기
+    document.getElementById('nfcSkip').hidden = !!PS.ready || MODE === 'kiosk';   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기. 키오스크는 등록된 카드가 있어야 함
     document.activeElement?.blur();
     nfcDlg.classList.add('open'); nfcDlg.setAttribute('aria-hidden', 'false'); SFX.play('open');
     nfcTimer = setTimeout(() => nfcDlg.classList.add('wide'), 380);   // 알약이 내려온 뒤 패널로 펼쳐짐
@@ -3365,6 +3370,164 @@
 
   /* ───────── 엔딩 A: 발끝부터 스캔선이 올라가며 n%만큼 로봇으로 → 남은 본모습에서 개성 태그 → 직무 × 태그 = 직함 ───────── */
   const res = document.getElementById('res');
+
+  /* ───────── 결과 화면 인물: 체험자별 3D 모델 (#74) ─────────
+     중앙 PC 생성기(#23, experiments/photo-to-figure/worker.mjs)가 만든 participant_media 'model_3d'
+     (Draco 압축 GLB, meta.url = 서명 URL)를 불러와 왼쪽 인물 그림 대신 띄운다.
+     약간 위에서 본 정면에서 천천히 돌고, 로봇화는 발끝부터 점수만큼 금속 재질로 바뀐다(그림 연출과 같은 규칙).
+     3D가 없거나(만드는 중·실패·로컬 모드) 불러오지 못하면 기존 그림을 그대로 쓴다.
+     면접 중(카드 태그·섹션 끝)에 미리 받아 두므로 결과 화면에서는 보통 기다리지 않는다.
+     확인용: localhost 에서는 ?figure3d=<GLB 주소> 로 아무 체험자 없이 띄워 볼 수 있다. */
+  const FIG3D = {
+    w: 520, h: 780,                 // .rs-fig 크기
+    top: .116, bottom: .913,        // 그림과 같은 몸 위치(세로 비율): 머리 끝·발끝
+    tilt: 11 * Math.PI / 180,       // 카메라가 내려다보는 각도
+    face: -Math.PI / 2,             // Tripo 모델은 +X 를 보고 있어 카메라 쪽(+Z)으로 돌림
+    start: -.32,                    // 처음 보이는 각도: 정면에서 살짝 옆
+    spin: Math.PI * 2 / 22,         // 한 바퀴 22초
+    decoder: 'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/libs/draco/gltf/',
+  };
+  let fig3dGfx = null, fig3dModel = null, fig3dRaf = 0;
+  const fig3dLoading = new Map();
+  const fig3dKey = u => (u ? u.id : 'test');
+
+  async function fig3dUrl(u) {
+    const test = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).get('figure3d');
+    if (test) return test;
+    const PSx = window.Participants;
+    if (!u || !(u.remote || u.flow) || !PSx?.ready) return null;
+    const m = await PSx.media(u.id, 'model_3d');
+    if (!m || m.status !== 'ready' || !m.meta?.url) return null;
+    if (m.meta.url_expires_at && Date.parse(m.meta.url_expires_at) < Date.now()) return null;
+    return m.meta.url;
+  }
+
+  async function fig3dInit() {
+    if (fig3dGfx) return fig3dGfx;
+    const [THREE, { GLTFLoader }, { DRACOLoader }, { RoomEnvironment }] = await Promise.all([
+      import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/environments/RoomEnvironment.js')]);
+    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('rsCanvas'), alpha: true, antialias: true });
+    renderer.setPixelRatio(gfxPR());
+    renderer.setSize(FIG3D.w, FIG3D.h, false);
+    renderer.setClearColor(0x000000, 0);
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.localClippingEnabled = true;
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
+    scene.environment = pmrem.fromScene(room, .04).texture; scene.environmentIntensity = .8;
+    room.dispose(); pmrem.dispose();
+    const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(-2, 4, 5); scene.add(key);
+    const rim = new THREE.DirectionalLight(0x9cc8ff, 1.1); rim.position.set(3, 2, -4); scene.add(rim);
+    const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(FIG3D.decoder));
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 100);
+    // 로봇화 높이: 위쪽은 원래 모습, 아래쪽은 로봇 재질 (월드 y, 발끝 0 · 머리 끝 1)
+    const cut = { human: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), robot: new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), line: { value: 0 } };
+    fig3dGfx = { THREE, renderer, scene, camera, loader, cut, clock: new THREE.Clock() };
+    return fig3dGfx;
+  }
+
+  // 로봇 재질: 원래 텍스처의 밝기만 살린 흰·하늘색 금속 + 가로 패널 선 + 잘린 경계의 빛
+  function fig3dRobotMaterial(src) {
+    const { THREE, cut } = fig3dGfx;
+    const m = new THREE.MeshStandardMaterial({ map: src.map || null, normalMap: src.normalMap || null, metalness: .5, roughness: .3, clippingPlanes: [cut.robot] });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uRsLine = cut.line;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vRsY;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvRsY = (modelMatrix * vec4(transformed, 1.0)).y;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vRsY;\nuniform float uRsLine;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          float rsL = dot(diffuseColor.rgb, vec3(.299, .587, .114));
+          float rsSeam = step(fract(vRsY * 17.0), .05);
+          diffuseColor.rgb = mix(vec3(.62, .72, .93), vec3(.97, .98, 1.0), smoothstep(.12, .75, rsL)) * (1.0 - rsSeam * .45);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          totalEmissiveRadiance += rsSeam * vec3(.10, .30, .75);
+          totalEmissiveRadiance += (1.0 - smoothstep(0.0, .018, uRsLine - vRsY)) * vec3(.55, .80, 1.0);`);
+    };
+    return m;
+  }
+
+  function fig3dDispose(m) {
+    if (!m) return;
+    m.spin.removeFromParent();
+    const seen = new Set();
+    m.spin.traverse(o => {
+      if (!o.isMesh) return;
+      [o.geometry, o.material].forEach(x => { if (x && !seen.has(x)) { seen.add(x); x.dispose(); } });
+      Object.values(o.material || {}).forEach(t => { if (t?.isTexture && !seen.has(t)) { seen.add(t); t.dispose(); } });
+    });
+  }
+
+  function fig3dBuild(gltf, key) {
+    const { THREE, scene, cut } = fig3dGfx;
+    const model = gltf.scene;
+    // 크기 맞추기: 발끝 y=0, 가운데 x·z=0, 키 1
+    const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const k = 1 / size.y;
+    model.scale.setScalar(k);
+    model.position.set(-c.x * k, -box.min.y * k, -c.z * k);
+    const robot = model.clone(true);   // 형상은 같이 쓰고 재질만 로봇
+    model.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.clippingPlanes = [cut.human]; } });
+    robot.traverse(o => { if (o.isMesh) o.material = fig3dRobotMaterial(o.material); });
+    const face = new THREE.Group(), spin = new THREE.Group();
+    face.rotation.y = FIG3D.face; face.add(model, robot); spin.add(face);
+    const m = { key, spin, r: Math.hypot(size.x, size.z) / 2 * k };
+    // 카메라: 발끝이 bottom, 머리 끝이 top 에 오게(돌아도 넘치지 않게 가로 반지름 r 을 넣어 계산)
+    const sin = Math.sin(FIG3D.tilt), cos = Math.cos(FIG3D.tilt), aspect = FIG3D.w / FIG3D.h;
+    let viewH = (cos + 2 * m.r * sin) / (FIG3D.bottom - FIG3D.top);
+    viewH = Math.max(viewH, m.r * 2.1 / aspect);
+    m.viewH = viewH; m.viewTop = -m.r * sin + FIG3D.bottom * viewH;
+    if (fig3dKey(typeof curUser === 'function' ? curUser() : null) !== key) { fig3dDispose(m); return null; }   // 그새 다른 체험자로 바뀜
+    fig3dDispose(fig3dModel);
+    scene.add(spin);
+    fig3dModel = m;
+    return m;
+  }
+
+  // 체험자 u 의 3D 를 불러옴 → 모델 또는 null. 실패·아직 없음은 저장하지 않아 다음에 다시 시도
+  function fig3dLoad(u) {
+    const key = fig3dKey(u);
+    if (fig3dModel?.key === key) return Promise.resolve(fig3dModel);
+    if (fig3dLoading.has(key)) return fig3dLoading.get(key);
+    const t0 = performance.now();
+    const p = (async () => {
+      const url = await fig3dUrl(u);
+      if (!url) return null;
+      const g = await fig3dInit();
+      const m = fig3dBuild(await g.loader.loadAsync(url), key);
+      if (m) console.info(`[figure3d] 3D 모델 준비 ${((performance.now() - t0) / 1000).toFixed(1)}초`);
+      return m;
+    })().catch(err => { console.warn('[figure3d] 3D 모델을 불러오지 못해 기본 그림을 씀', err); return null; })
+      .finally(() => fig3dLoading.delete(key));
+    fig3dLoading.set(key, p);
+    return p;
+  }
+
+  // 로봇화 cur% → 3D 자르는 높이, 스캔 선 위치(.rs-fig 세로 비율 %)
+  function fig3dCut(cur) {
+    const { cut } = fig3dGfx, m = fig3dModel, y = cur > 0 ? cur / 100 : -.01;
+    cut.human.constant = -y; cut.robot.constant = y; cut.line.value = y;
+    return ((m.viewTop - Math.max(y, 0) * Math.cos(FIG3D.tilt)) / m.viewH * 100) + '%';
+  }
+
+  function fig3dShow(m) {
+    const { camera, renderer, scene, clock } = fig3dGfx, sin = Math.sin(FIG3D.tilt), cos = Math.cos(FIG3D.tilt);
+    const halfW = m.viewH * FIG3D.w / FIG3D.h / 2;
+    camera.left = -halfW; camera.right = halfW; camera.top = m.viewTop; camera.bottom = m.viewTop - m.viewH;
+    camera.position.set(0, sin * 20, cos * 20); camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
+    renderer.setPixelRatio(gfxPR()); renderer.setSize(FIG3D.w, FIG3D.h, false);
+    m.spin.rotation.y = FIG3D.start;
+    cancelAnimationFrame(fig3dRaf); clock.getDelta();
+    const tick = () => {
+      if (!res.classList.contains('on') || fig3dModel !== m) { fig3dRaf = 0; return; }
+      fig3dRaf = requestAnimationFrame(tick);
+      m.spin.rotation.y += Math.min(clock.getDelta(), .1) * FIG3D.spin;
+      renderer.render(scene, camera);
+    };
+    tick();
+  }
+
   // 유저플로우(11/24) 직함표: 직무 × 개성 태그
   const TAGS = ['공감', '의심', '호기심', '집요함'];
   const JOB_TITLES = {
@@ -3412,11 +3575,13 @@
     const fig = document.getElementById('rsFig'), pctEl = document.getElementById('rsPct'), lines = document.getElementById('rsLines');
     const title = document.getElementById('rsJob'), titleSpan = title.firstElementChild;
     const u = typeof curUser === 'function' ? curUser() : null;
+    const fig3dP = fig3dLoad(u);   // 보통 면접 중에 이미 받아 둠
     document.getElementById('rsNo').textContent = 'NO' + (u ? u.no : 17);
     document.getElementById('rsTag').textContent = '#' + TAGS[tag];
     // 몸 실루엣이 이미지 세로 11.6%~91.3% → 로봇화 cur%를 그 구간에 맞춤
     const bodyTop = 11.6, bodyH = 79.7, at = cur => (bodyTop + bodyH * (1 - cur / 100)) + '%';
-    fig.style.setProperty('--cut', at(0)); fig.style.setProperty('--line', at(0));
+    let setCut = cur => { fig.style.setProperty('--cut', at(cur)); fig.style.setProperty('--line', at(cur)); };
+    fig.classList.remove('has3d'); setCut(0);
     pctEl.textContent = '0'; lines.innerHTML = ''; titleSpan.textContent = ''; title.classList.remove('done');
     const ask = document.getElementById('rsAsk').firstElementChild; ask.textContent = '';
     res.className = 'res on intro'; res.setAttribute('aria-hidden', 'false'); SFX.play('whoosh');
@@ -3426,7 +3591,12 @@
     res.classList.add('asked');
     await wait(2400); if (!ok()) return;
     res.classList.remove('intro', 'asked'); SFX.play('whoosh');
-    await wait(700); if (!ok()) return;
+    // 3D 가 아직이면 조금만 더 기다리고, 그래도 없으면 그림으로
+    const [m3] = await Promise.all([Promise.race([fig3dP, wait(2500).then(() => null)]), wait(700)]); if (!ok()) return;
+    if (m3 && m3 === fig3dModel) {
+      setCut = cur => fig.style.setProperty('--line', fig3dCut(cur));
+      setCut(0); fig.classList.add('has3d'); fig3dShow(m3);
+    }
     res.classList.add('show');
     await wait(1400); if (!ok()) return;
     const pct = (await scoreP).robot_percent, keep = 100 - pct; if (!ok()) return;   // 보통 이미 와 있음
@@ -3439,7 +3609,7 @@
         if (!ok()) return done();
         const t = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - t, 3);   // 끝에서 천천히
         const cur = pct * e;
-        fig.style.setProperty('--cut', at(cur)); fig.style.setProperty('--line', at(cur));
+        setCut(cur);
         pctEl.textContent = Math.round(cur);
         const tick = Math.floor(cur / 8); if (tick !== lastTick) { lastTick = tick; SFX.play('tick'); }
         if (t < 1) requestAnimationFrame(step); else done();
@@ -4568,11 +4738,11 @@
   }, { capture: true, passive: true }));
   playLogoIntro();
 
-  function resetFlow() {
+  function resetFlow(keepNfc) {   // keepNfc: 키오스크가 카드 태그 화면 뒤에서 체험자를 불러올 때 태그 화면은 그대로 둠
     logoIntroEnd(); if (typeof resReset === 'function') resReset();
     busy = false; qRun++; clearInterval(qTick); stopDesignTest(); stopArcade();
     endDialog(); stopCam();
-    [guide, photo, nfcDlg, readyDlg].forEach(el => { el.classList.remove('open', 'closing', 'wide', 'cam', 'shot', 'nocam', 'counting', 'flash', 'verified'); el.setAttribute('aria-hidden', 'true'); });
+    (keepNfc ? [guide, photo, readyDlg] : [guide, photo, nfcDlg, readyDlg]).forEach(el => { el.classList.remove('open', 'closing', 'wide', 'cam', 'shot', 'nocam', 'counting', 'flash', 'verified'); el.setAttribute('aria-hidden', 'true'); });
     document.querySelectorAll('.photo-fly').forEach(n => n.remove());
     delete stage.dataset.section; delete stage.dataset.q; delete stage.dataset.end; delete stage.dataset.job;
     secQ.classList.remove('q-out');
@@ -4649,6 +4819,7 @@
   function putUser(u) { const i = users.findIndex(x => x.id === u.id); if (i >= 0) users[i] = { ...users[i], ...u }; else users.push(u); return users.find(x => x.id === u.id); }
   function applyUser() {
     const u = curUser(), no = 'NO' + (u ? u.no : 17);
+    if (u && (u.remote || u.flow)) fig3dLoad(u);   // 결과 화면 3D 를 미리 받아 둠(#74)
     document.getElementById('profileNo').textContent = no;
     document.getElementById('guideNo').textContent = no;
     const today = new Date().toDateString();
@@ -4827,7 +4998,7 @@
   const firstOpenSection = u => { const i = SECTIONS.findIndex(s => !u.progress?.[s.key]?.finished_at); return i < 0 ? SECTIONS.length : i; };
   const gateToast = () => cardToast(`SECTION ${SECTIONS[curSec].no} ${SECTIONS[curSec].name} · 카드를 리더기에 대 주세요`, 'ok', 0);
   function flowKioskHint() { gateToast(); SFX.play('fail'); }
-  // 카드 대기: SECTION 01 안내, 체험자 없음
+  // 카드 대기(키오스크 첫 화면): SECTION 01 안내 위에 NFC 카드 태그 화면(Figma 'SECTION 03 /Personality' NFC 프레임), 체험자 없음
   function flowKioskGate() {
     resetFlow();
     curId = null; saveUsers(); applyUser();
@@ -4838,7 +5009,8 @@
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     document.querySelector('#section .sec-say').textContent = '준비되셨다면 카드를 리더기에 대 주세요!';
     delete stage.dataset.person;
-    gateToast();
+    cardToastEl.classList.remove('on');   // 앞사람 때 남은 안내 토스트
+    openNfc();
   }
   // 이전 응답으로 answers·꼬리 질문 되살림(이어 하기·결과 다시 보기·최종 전시의 다른 키오스크)
   function flowRestoreAnswers(u) {
@@ -4855,10 +5027,10 @@
     if (last >= 0 && pick != null) qSeq.values = [...QUESTIONS.values.slice(0, last + 1), QUESTIONS.values[last].next[pick]];
   }
   // 체험자를 화면에 올림: 직무·사진 배지 + idx 섹션 안내
-  async function flowKioskShow(u, idx) {
+  async function flowKioskShow(u, idx, keepNfc) {
     let photoData = null;
     if ((u.mediaKinds || []).includes('photo')) { try { photoData = (await PS.media(u.id, 'photo'))?.data || null; } catch (e) { console.warn('[kiosk] 사진을 불러오지 못함', e); } }
-    resetFlow();
+    resetFlow(keepNfc);
     capturedPhoto = photoData; hadCam = !!photoData; portraitPhoto = await portraitFrom(photoData);
     curId = u.id; saveUsers(); applyUser();
     flowRestoreAnswers(u);
@@ -4868,11 +5040,11 @@
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     if (idx > 0 && idx < SECTIONS.length) goSection(idx); else replaySectionIn();
   }
-  function flowKioskBegin(u) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제
+  function flowKioskBegin(u, quiet) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제. quiet = 카드 태그 화면에서 이미 확인을 보여 줌
     const key = SECTIONS[curSec].key;
     u.progress = { ...u.progress, [key]: { ...u.progress?.[key], started_at: u.progress?.[key]?.started_at || new Date().toISOString() } };
     PS.section(u.id, key, 'start').catch(e => console.warn('[kiosk] 섹션 시작 기록 실패', e));
-    cardToast(`NO${u.no} 확인! ${SECTIONS[curSec].name} 영역을 시작합니다`, 'ok', 2400); SFX.play('success');
+    if (!quiet) { cardToast(`NO${u.no} 확인! ${SECTIONS[curSec].name} 영역을 시작합니다`, 'ok', 2400); SFX.play('success'); }
     setTimeout(() => { if (flowPerson() === u && !stage.dataset.q && !stage.dataset.dt) beginSection(); }, 900);
   }
   async function flowKioskTag(uid) {
@@ -4886,25 +5058,38 @@
       cardToast(`다른 분의 카드예요. NO${cur.no}님의 면접이 진행 중이에요`, 'err'); SFX.play('fail'); return;   // 면접 중 다른 카드
     }
     // 처음 대는 카드(또는 앞사람이 결과까지 본 뒤 다음 사람)
-    cardToast('카드를 확인하는 중…', 'ok', 0);
+    // 첫 화면의 NFC 카드 태그 화면이 열려 있으면 확인 중·실패·확인을 그 화면 안에서 보여 줌
+    const gate = nfcOn();
+    if (gate) nfcSet('busy', '카드를 확인하고 있어요'); else cardToast('카드를 확인하는 중…', 'ok', 0);
     let p;
     try { p = await PS.lookup(uid); }
     catch (e) {
       (e.code === 'P0002' ? console.warn : console.error)('[kiosk]', e.message);
-      cardToast(e.code === 'P0002' ? '등록되지 않은 카드예요. 입구에서 사진 촬영과 카드 등록을 먼저 해 주세요' : flowErr(e), 'err', 4000); SFX.play('fail');
+      const msg = e.code === 'P0002' ? '등록되지 않은 카드예요. 입구에서 사진 촬영과 카드 등록을 먼저 해 주세요' : flowErr(e);
+      SFX.play('fail');
+      if (gate) return nfcFail(msg);
+      cardToast(msg, 'err', 4000);
       setTimeout(() => { if (!flowPerson()) gateToast(); }, 4000);
       return;
     }
     const u = flowUser(p); u.mediaKinds = (p.media || []).filter(m => m.has_data || m.storage_path).map(m => m.kind);
-    if (p.finished) {   // 다 끝낸 카드: 결과만
-      await flowKioskShow(u, 0);
-      cardToast(`NO${u.no}님은 면접을 마쳤어요. 결과를 다시 보여 드릴게요`, 'ok', 3000); SFX.play('success');
+    const idx = p.finished ? 0 : firstOpenSection(u);   // 다 끝낸 카드는 결과만
+    await flowKioskShow(u, idx, gate);   // 태그 화면 뒤에서 배지·섹션 안내를 미리 준비
+    if (gate) {   // 확인 표시를 잠깐 보여 준 뒤 태그 화면을 닫고 바로 이어 감
+      const rest = 900 - (performance.now() - nfcBusyAt);   // 링이 도는 모습을 잠깐은 보여 줌
+      if (rest > 0) await wait(rest);
+      nfcSet('ok', p.finished ? `NO${u.no} 지원자님은 면접을 마쳤어요. 결과를 보여 드릴게요` : `NO${u.no} 지원자님, ${SECTIONS[curSec].name} 영역을 시작합니다`, '확인되었습니다');
+      SFX.play('success');
+      await wait(1600);
+      if (flowPerson() !== u) return;
+      await new Promise(r => closeNfc(r));
+    }
+    if (p.finished) {
+      if (!gate) { cardToast(`NO${u.no}님은 면접을 마쳤어요. 결과를 다시 보여 드릴게요`, 'ok', 3000); SFX.play('success'); }
       replayingResult = true; showEnd(); replayingResult = false;
       return;
     }
-    const idx = firstOpenSection(u);
-    await flowKioskShow(u, idx);
-    flowKioskBegin(u);
+    flowKioskBegin(u, gate);
   }
   // 섹션 끝·면접 완료 기록
   stage.addEventListener('sectionend', e => {
@@ -4916,6 +5101,7 @@
   // 마지막 섹션은 sectionend 직후 showEnd가 결과 화면을 켜므로, 띄우는 시점에 다시 확인
   const flowNextGate = () => { if (MODE === 'kiosk') setTimeout(() => { if (flowPerson() && !stage.dataset.end) gateToast(); }, 600); };
   stage.addEventListener('sectionend', flowNextGate);
+  stage.addEventListener('sectionend', () => { const u = curUser(); if (u && (u.remote || u.flow)) fig3dLoad(u); });   // 3D 가 면접 중에 완성됐을 수도 있음
   // 직무 과제 통과 여부 — 임시 기준: 절반 이상 성공(인사는 과제 자체의 성공 판정)
   function flowTaskSummary(job) {
     const d = answers['fit-' + job];
@@ -5084,7 +5270,7 @@
     else if (view() === 'jobs' && dy > 0) goHome();
   }, { passive: true });
   addEventListener('keydown', e => {
-    if (nfcOn()) { if (e.key === 'Escape') closeNfc(); return; }
+    if (nfcOn()) { if (e.key === 'Escape' && MODE !== 'kiosk') closeNfc(); return; }   // 키오스크의 첫 화면은 닫지 않음
     if (stage.dataset.section === 'on' && !guideOn()) return;
     if (guideOn()) { if (e.key === 'Escape') { if (isOpen(readyDlg)) flowRegisterHome(); else if (isOpen(photo)) closePhoto(); else closeGuide(); } return; }
     if (choosing) { if (/^[1-9]$/.test(e.key)) { SFX.play('select'); pickAnswer(+e.key - 1); } return; }   // 숫자키로도 답변 선택, 엔터는 포커스된 버튼에
