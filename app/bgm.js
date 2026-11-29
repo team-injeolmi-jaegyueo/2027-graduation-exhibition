@@ -1,10 +1,10 @@
 /* PASS 배경음악 — assets/audio/bgm.mp3 반복 재생.
    효과음(sfx.js)보다 작게 깔고, 시작할 때 서서히 커짐. 곡 끝 2초 무음은 건너뛰고 처음으로.
    M 키: 효과음과 같이 끄기/켜기(sfx.js 가 브라우저에 기억한 값을 같이 씀).
-   자동재생이 막히면 첫 클릭·키 입력·카드 태그 때 시작. 사용: BGM.volume = 0.3 / BGM.duck(0.4, 2000) */
+   자동재생이 막히면 첫 클릭·키 입력·카드 태그 때 시작. 사용: BGM.volume = 0.15 / BGM.duck(0.4, 2000) */
 (function () {
   const SRC = '../assets/audio/bgm.mp3?v=1';
-  const VOLUME = 0.3;        // 배경음악 볼륨(0~1). 효과음이 묻히면 낮춤
+  const VOLUME = 0.15;       // 배경음악 볼륨(0~1). 효과음이 묻히면 낮춤
   const LOOP_END = 187.6;    // 이 시점(초)부터 끝까지는 무음 → 처음으로 돌아감
   const FADE_MS = 2500;
 
