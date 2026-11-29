@@ -19,6 +19,7 @@ Git LFS는 아직 설정하지 않았습니다. 필요 파일 형식과 크기�
 | `images/` | 배경·캐릭터·UI 이미지(`home/`, `intro/`, `job/`, `popup/`, `hud/`, `room/`, `icons/`, `logo/`) | 팀 Figma 시안에서 내보낸 팀 제작 자료 | `app/index.html` |
 | `images/robot.gif` | 면접 도우미 로봇 애니메이션(약 21MB) | 팀 제작 | `app/index.html` |
 | `models/robot/robot.glb` | 3D 로봇, Blender로 만든 웹 배포용(약 1.1MB) | 팀 제작 | `app/index.html` 디자인·개발 과제 |
+| `audio/bgm.mp3` | 배경음악(약 3분 10초, 192kbps, 약 4.4MB) | 팀 제작·제공 | `app/bgm.js` |
 | `video/robot.webm`, `video/robot.mov` | 투명 배경 로봇 영상(Chrome용 VP9 / Safari용 HEVC) | 팀 제작 | `app/index.html` 면접대기실 |
 
 `app/`에서는 `../assets/...` 경로로 불러옵니다. 그래서 서버는 저장소 루트에서 실행합니다(`python3 -m http.server 8137` → `http://localhost:8137/app/`).
