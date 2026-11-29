@@ -166,7 +166,7 @@ node experiments/photo-to-figure/worker.mjs                      # 전시 중: �
 
 - 생성기는 받은 GLB를 Draco 고정밀로 압축해 올립니다(NO23 기준 1.4초). `meta.compression`(`draco-hq`)·`meta.original_bytes`가 남습니다. 압축이 실패하면 원본을 올리고 `meta.compress_error`에 이유를 남깁니다.
 - 1GB면 약 150명분입니다. 더 필요하면 플랜을 올리거나 `TRIPO_TEXTURE_QUALITY`를 조정합니다.
-- **보는 쪽**: three.js `GLTFLoader`에 `DRACOLoader`(디코더 경로 지정)를 연결해야 압축본을 열 수 있습니다. 키오스크·관리자 3D 뷰어를 만들 때 넣습니다.
+- **보는 쪽**: three.js `GLTFLoader`에 `DRACOLoader`(디코더 경로 지정)를 연결해야 압축본을 열 수 있습니다. 면접 결과 화면(#74)은 연결해 두었습니다.
 
 ## 관찰 결과
 
@@ -195,6 +195,6 @@ node experiments/photo-to-figure/worker.mjs                      # 전시 중: �
 - 마스터 토이 디자인의 출처를 확인해야 합니다. 기존 상품이라면 전시 전 팀 오리지널 캐릭터로 바꾸는 것을 검토합니다.
 - 체험자 사진이 외부 서비스(OpenAI, Tripo)로 전송됩니다. 전시장 안내 문구와 삭제 원칙이 필요합니다.
 - 실제 전시에서는 API 키를 키오스크(브라우저)에 두지 않고 중앙 PC 생성기(`worker.mjs`)에서만 호출합니다.
-- 키오스크·관리자 화면에서 `toy_2d`·`model_3d`를 보여 주는 부분은 아직 없습니다(디자이너 화면 확정 후).
+- 면접 결과 화면 왼쪽 인물을 `model_3d`로 보여 줍니다(#74, `app/README.md`). `toy_2d`와 관리자 화면 표시는 아직 없습니다.
 - 생성된 모델은 뼈대가 없습니다. 로봇 부위 전환(#17)과 연결하려면 Tripo 리깅 또는 부위 분리 방식을 따로 검토해야 합니다.
 - 인터넷이 끊기거나 생성이 실패하면 기본 캐릭터로 넘어가는 대체 흐름이 필요합니다.
