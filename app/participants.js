@@ -142,7 +142,7 @@
     nextNo(list) {
       let legacy = [];
       try { legacy = JSON.parse(localStorage.getItem('pass-users') || '{}').users || []; } catch (e) {}
-      return [...list, ...legacy].reduce((m, p) => Math.max(m, +p.no || 0), 16) + 1;
+      return [...list, ...legacy].reduce((m, p) => Math.max(m, +p.no || 0), 0) + 1;   // NO01부터(NO0 은 샘플)
     },
     mediaKey: (id, kind) => LOCAL_PHOTO + id + ':' + kind,
     summary(id) {
