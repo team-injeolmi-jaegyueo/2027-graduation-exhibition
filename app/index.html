@@ -3602,13 +3602,13 @@
   const FIG3D_GLSL = `
     varying vec3 vRsP;
     uniform float uRsLine, uRsTime, uRsGlow, uRsFlash;
-    const float RS_CELL = .08;                        // 패널 한 칸(키 1 기준)
+    const float RS_CELL = .05;                        // 패널 한 칸(키 1 기준)
     float rsHash(vec3 c) { return fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
     // 이 조각의 패널이 로봇이 된 지 얼마나 됐는지(높이 단위). 0보다 크면 로봇, 작으면 아직 사람
     float rsAge(out vec3 cell) {
       cell = floor(vRsP / RS_CELL);
       if (uRsLine >= .999) return 1.0;
-      float amp = min(.06, max(0.0, min(uRsLine, 1.0 - uRsLine)));
+      float amp = min(.045, max(0.0, min(uRsLine, 1.0 - uRsLine)));
       return uRsLine + (rsHash(cell) - .5) * 2.0 * amp - (cell.y + .5) * RS_CELL;
     }
     // 패널 이음선(화면에서 약 1.5px 굵기)
