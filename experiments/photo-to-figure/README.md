@@ -25,7 +25,11 @@
 
 ## 준비
 
-Node 22 이상. 설치할 패키지는 없습니다.
+Node 22 이상. 이 폴더에서 `npm install`을 한 번 합니다(3D 압축용 glTF Transform·Draco, `package-lock.json`에 버전 고정). 3D를 만들지 않거나 압축을 끄면(`FIGURE_GLB_COMPRESS=none`) 없어도 됩니다.
+
+```sh
+cd experiments/photo-to-figure && npm install
+```
 
 1. **API 키**: 이 폴더의 `.env.example`을 `.env`로 복사하고 키를 넣습니다. `.env`는 git에 올라가지 않습니다. 키는 채팅·이슈·PR·코드에 붙여 넣지 않습니다.
    - **OpenAI** (`OPENAI_API_KEY`, `sk-…`): [platform.openai.com](https://platform.openai.com)에 로그인 → Settings → Billing에서 결제 수단 등록·충전(ChatGPT 구독과 별개) → Settings → Organization → General에서 **Verify Organization**(GPT 이미지 모델에 필요할 수 있음, 신분증 인증·반영까지 시간이 걸림) → API keys → Create new secret key. 키는 만들 때 한 번만 보입니다. Billing → Limits에서 월 사용 한도를 걸어 두면 실수로 많이 쓰는 것을 막을 수 있습니다.
@@ -75,8 +79,9 @@ node experiments/photo-to-figure/run.mjs --photo ~/Desktop/test-person.jpg --ski
 | `TRIPO_MODEL` | `v3.1-20260211` | Tripo 문서 권장 최신 H 시리즈 |
 | `TRIPO_TEXTURE_QUALITY` | `standard` | `fast`·`standard`·`detailed`·`extreme` (위로 갈수록 비쌈) |
 | `TRIPO_TIMEOUT_SEC` | `300` | 이 시간 안에 안 끝나면 실패로 처리 |
-| `TRIPO_FACE_LIMIT` | `50000` | 면(삼각형) 수 상한. `0`이면 제한 없음(v3.1에서 약 75만 정점·43MB). 문서 권장: 웹 10,000~50,000, v3.x는 20,000 아래 비권장 |
-| `TRIPO_COMPRESS` | (없음) | `geometry` = meshopt 압축. 보는 쪽(three.js)에 `MeshoptDecoder` 필요 |
+| `TRIPO_FACE_LIMIT` | (없음) | 면(삼각형) 수 상한. 기본은 제한 없음(v3.1에서 약 75만 정점) — 품질을 유지하고 크기는 아래 압축으로 줄임. 문서 권장: 웹 10,000~50,000, v3.x는 20,000 아래 비권장 |
+| `TRIPO_COMPRESS` | (없음) | `geometry` = Tripo 쪽 meshopt 압축. 받은 뒤 Draco로 압축하므로 보통 쓰지 않음 |
+| `FIGURE_GLB_COMPRESS` | `draco` | 받은 GLB를 Draco 고정밀(위치 16비트·법선 12비트·UV 14비트)로 압축해 저장. 면 수·텍스처는 그대로. `none` = 원본 저장. 실험 스크립트는 `model.glb`(압축)와 `model-original.glb`를 둘 다 남김 |
 
 ### 이미지 생성 방식
 
@@ -148,7 +153,20 @@ node experiments/photo-to-figure/worker.mjs                      # 전시 중: �
 
 추천 확인 순서: ① Supabase secret 키만 넣고 `FIGURE_MOCK=1 … --once` → 입구에서 테스트 등록 → DB·Storage에 `toy_2d`·`model_3d`가 생기는지 확인 ② OpenAI 키를 넣고 `--skip-3d` → 토이 이미지 품질·시간·비용 ③ Tripo 키를 넣고 전체.
 
-저장 용량: 면 수 제한 없이 만든 GLB는 43.6MB였습니다(2026-11-29). 그래서 `TRIPO_FACE_LIMIT` 기본값을 50,000으로 둡니다. Supabase 무료 플랜 Storage는 전체 1GB·파일 하나 50MB라 체험자가 많거나 텍스처를 높이면 넘칠 수 있으니, 실제 크기를 보고 플랜이나 `TRIPO_TEXTURE_QUALITY`를 정합니다.
+### 3D 압축 (`glb.mjs`)
+
+면 수 제한 없이 만든 GLB는 43.6MB였습니다(2026-11-29, NO23). Supabase 무료 플랜 Storage는 전체 1GB·파일 하나 50MB라 그대로면 20여 명에서 찹니다. 면 수를 줄이면 품질이 떨어지므로, 면 수·텍스처는 그대로 두고 형상 데이터만 압축합니다. 같은 NO23 원본으로 비교했습니다(같은 카메라로 렌더해 원본과 밝기 차이가 10 넘는 픽셀 비율).
+
+| 방식 | 크기 | 정점 | 원본과 다른 픽셀 (전신 / 얼굴 확대) |
+| --- | --- | --- | --- |
+| 원본 | 43.6MB | 750,297 | — |
+| meshopt (`TRIPO_COMPRESS=geometry`와 같은 방식) | 9.2MB | 750,297 | 0.06% / 0.38% |
+| Draco 기본 | 5.3MB | 750,297 | 0.06% / 0.37% |
+| **Draco 고정밀 (기본값)** | **6.6MB** | 750,297 | **0.01% / 0.03%** |
+
+- 생성기는 받은 GLB를 Draco 고정밀로 압축해 올립니다(NO23 기준 1.4초). `meta.compression`(`draco-hq`)·`meta.original_bytes`가 남습니다. 압축이 실패하면 원본을 올리고 `meta.compress_error`에 이유를 남깁니다.
+- 1GB면 약 150명분입니다. 더 필요하면 플랜을 올리거나 `TRIPO_TEXTURE_QUALITY`를 조정합니다.
+- **보는 쪽**: three.js `GLTFLoader`에 `DRACOLoader`(디코더 경로 지정)를 연결해야 압축본을 열 수 있습니다. 키오스크·관리자 3D 뷰어를 만들 때 넣습니다.
 
 ## 관찰 결과
 
@@ -160,14 +178,15 @@ node experiments/photo-to-figure/worker.mjs                      # 전시 중: �
 | 앱 배지 교체 (모의 모드, 가짜 카메라): 촬영 → 착지 → 변환 중 표시 → 토이 이미지로 교체 | 통과 (Chromium, 1920×1080) |
 | 서버 없음(python 서버)일 때 촬영 사진 유지 | 통과 |
 | 서버가 `.env`·`local-data/`·상위 경로를 막는지 | 통과 (404) |
-| 생성기 (가짜 Supabase REST·Storage + 가짜 OpenAI·Tripo): 할 일 고르기, pending→ready 저장, 서명 URL, 실패 재시도·횟수 제한, 오래된 pending 재시도, 동시 처리 제한, 모의 모드 | `node --test` 통과 (전체 16개) |
+| 생성기 (가짜 Supabase REST·Storage + 가짜 OpenAI·Tripo): 할 일 고르기, pending→ready 저장, 서명 URL, 실패 재시도·횟수 제한, 오래된 pending 재시도, 동시 처리 제한, 모의 모드 | `node --test` 통과 (압축 포함 전체 22개) |
 | 생성기 실행 파일 (가짜 Supabase): 키 없을 때 안내, `--dry-run`, 모의 `--once`로 버킷 생성→업로드→ready, 오늘 이전 사진 건너뜀 | 통과 |
 | 팀 Supabase에 실제 연결 (secret 키, Storage 버킷·서명 URL) | 2026-11-29 통과 — 입구 등록 → 모의·실제 `toy_2d` 저장, 서명 URL 로그인 없이 200, 서명 없는 공개 경로 400 |
 | 실제 OpenAI 이미지 생성 (① `images`, `gpt-image-2.6-sunburst`, high, 생성기 경유) | 2026-11-29 통과 — 33.4초, 1024×1536 PNG 1.7MB. 토큰: 입력 2,825(이미지 2,244·글자 581), 출력 이미지 1,372. 마스터의 얼굴·재질·배경을 유지하고 체험자 머리·옷·이어폰을 반영함. 비용은 OpenAI 사용량 화면에서 확인 |
 | ChatGPT 결과와 ①·② 결과 비교 | **미검증** |
 | ②에서 `gpt-image-2.6-sunburst`를 도구 모델로 쓸 수 있는지 | **미검증** — API 참조에는 있으나 도구 가이드에는 2.5까지만 나옴. 오류 나면 `OPENAI_IMAGE_MODEL=gpt-image-2.5-sunburst` |
 | 실제 Tripo 변환·`.glb` 품질 (`v3.1-20260211`, 텍스처·PBR, `standard`, 면 수 제한 없음) | 2026-11-29 통과 — 102.3초, **30크레딧**, GLB 43.6MB(정점 약 75만, 텍스처 3장 약 2MB). 토이 이미지의 얼굴·옷·이어폰이 그대로 입체로 나옴. 웹 구독 크레딧은 API에 못 씀(API 크레딧 따로 충전) |
-| `TRIPO_FACE_LIMIT=50000`(새 기본값)으로 크기·품질 | **미검증** — 다음 생성에서 확인 |
+| 3D 압축 (NO23 원본, 같은 카메라 렌더 비교) | 2026-11-29 통과 — Draco 고정밀 43.6MB → 6.6MB, 정점 수 같음, 다른 픽셀 0.01%/0.03%로 기본값 채택. 생성기 코드로 다시 압축한 결과가 비교 때 파일과 바이트까지 같음 |
+| Draco 압축본을 키오스크(Pi) 브라우저에서 여는 속도 | **미검증** — 3D 뷰어 만들 때 확인 |
 | 소요 시간·1인당 비용 | 1인당 약 2분 20초(토이 33초 + 3D 102초). Tripo 30크레딧(약 $0.3), OpenAI는 이미지 1장 토큰(입력 2,825·출력 1,372) — 금액은 OpenAI 사용량 화면에서 확인 |
 
 ## 한계 / 다음 결정
