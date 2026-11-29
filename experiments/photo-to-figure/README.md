@@ -27,9 +27,10 @@
 
 Node 22 이상. 설치할 패키지는 없습니다.
 
-1. **API 키**: 이 폴더의 `.env.example`을 `.env`로 복사하고 키를 넣습니다. `.env`는 git에 올라가지 않습니다.
-   - OpenAI: platform.openai.com에서 결제 등록 후 키 발급. ChatGPT 구독과는 별개입니다. GPT 이미지 모델은 조직 인증(Organization Verification)을 요구할 수 있습니다.
-   - Tripo: developers.tripo3d.ai 콘솔에서 키 발급.
+1. **API 키**: 이 폴더의 `.env.example`을 `.env`로 복사하고 키를 넣습니다. `.env`는 git에 올라가지 않습니다. 키는 채팅·이슈·PR·코드에 붙여 넣지 않습니다.
+   - **OpenAI** (`OPENAI_API_KEY`, `sk-…`): [platform.openai.com](https://platform.openai.com)에 로그인 → Settings → Billing에서 결제 수단 등록·충전(ChatGPT 구독과 별개) → Settings → Organization → General에서 **Verify Organization**(GPT 이미지 모델에 필요할 수 있음, 신분증 인증·반영까지 시간이 걸림) → API keys → Create new secret key. 키는 만들 때 한 번만 보입니다. Billing → Limits에서 월 사용 한도를 걸어 두면 실수로 많이 쓰는 것을 막을 수 있습니다.
+   - **Tripo** (`TRIPO_API_KEY`, `tsk_…`): [platform.tripo3d.ai](https://platform.tripo3d.ai)에 로그인 → API Keys → Create Key. 역시 한 번만 보입니다. 크레딧제이며 작업을 만들 때 크레딧이 잡히고 실패·취소하면 돌려받습니다. 첫 키 발급 때 무료 크레딧이 있었으나(2024 공지) 지금 조건은 콘솔에서 확인합니다.
+   - **Supabase** (`SUPABASE_SECRET_KEY`, `sb_secret_…`, 중앙 PC 생성기만): 팀 프로젝트 대시보드 → Project Settings → API Keys → Secret keys에서 새로 만들거나 Reveal. 이 키는 RLS를 건너뛰는 관리자 키입니다. 중앙 PC `.env`에만 두고, `app/config.js`(publishable 키)나 키오스크 URL(장치 키)에는 절대 넣지 않습니다. 유출되면 같은 화면에서 새 키를 만들고 옛 키를 지웁니다.
 2. **마스터 이미지**: 저장소 루트의 `local-data/photo-to-figure/master.png`에 둡니다. `local-data/`는 git에 올라가지 않습니다. 출처·사용 범위를 확인하기 전에는 저장소에 넣지 않습니다.
 3. **체험자 사진**: 팀원 사진처럼 공유 가능한 테스트 자료만 씁니다. 저장소에는 넣지 않습니다.
 
@@ -116,6 +117,37 @@ FIGURE_MOCK=1 node experiments/photo-to-figure/server.mjs  # 키 없이: 5초 �
 # → http://localhost:8137/app/  (PORT, FIGURE_MOCK_DELAY_MS 로 바꿀 수 있음)
 ```
 
+## 중앙 PC 생성기: 등록 사진 → 토이 이미지·3D를 DB에 (`worker.mjs`)
+
+입구(`/entrance`)에서 등록하면 사진이 팀 DB `participant_media`에 `photo`로 들어갑니다. 중앙 PC에서 생성기를 켜 두면 새 사진을 찾아 차례로 만들고 저장합니다.
+
+```
+입구 등록 (kiosk_register) ──▶ participant_media: photo(ready)
+                                   │  생성기가 5초마다 확인 (오늘 0시 이후 사진만)
+                                   ▼
+toy_2d: pending ─▶ OpenAI 토이 이미지 ─▶ Storage participant-media/<체험자 id>/toy_2d.png ─▶ toy_2d: ready
+                                                                                               │
+model_3d: pending ─▶ Tripo 3D (토이 이미지로) ─▶ …/model_3d.glb (+ model_3d-preview.png) ─▶ model_3d: ready
+```
+
+- **저장 위치**: Supabase Storage 비공개 버킷 `participant-media`(없으면 처음 실행 때 만듦). `participant_media` 행에는 `storage_path`와 `meta.url`(서명 URL, 기본 30일 유효)·`meta.url_expires_at`·`seconds`·`attempts`·토큰/크레딧이 들어갑니다.
+- **키오스크·관리자 페이지에서 쓰기**: 기존 `Participants.media(id, 'toy_2d')`(`kiosk_media_get`)가 `meta`를 돌려주므로 `meta.url`을 `<img>`·3D 뷰어에 그대로 쓰면 됩니다. DB 함수나 장치 키는 바꾸지 않았습니다. `status`가 `pending`이면 만드는 중, `failed`면 `error`에 이유가 있습니다.
+- **실패**: 실패하면 `failed`로 남기고 다음 확인 때 한 번 더 시도합니다(`FIGURE_MAX_ATTEMPTS`, 기본 2회). 생성기가 도중에 꺼져 `pending`으로 남은 것은 10분 뒤 다시 시도합니다. 3D가 실패해도 토이 이미지는 그대로 씁니다.
+- **비용 보호**: 기본으로 오늘 0시 이후 등록한 사진만 만듭니다. 예전 사진까지 만들려면 `--since 2026-11-25`. 돌리기 전에 `--dry-run`으로 무엇을 만들지 먼저 봅니다.
+- **키**: OpenAI·Tripo·Supabase secret 키 모두 이 PC의 `.env`에만 있습니다. 사진은 DB에서 읽어 메모리에서만 쓰고 이 PC에 파일로 남기지 않습니다.
+
+```sh
+# 저장소 루트에서 (.env 에 SUPABASE_URL·SUPABASE_SECRET_KEY 필요)
+node experiments/photo-to-figure/worker.mjs --dry-run           # 만들 목록만 보기 (아무것도 쓰지 않음)
+FIGURE_MOCK=1 node experiments/photo-to-figure/worker.mjs --once # OpenAI·Tripo 없이 연결만: 마스터 이미지·robot.glb 를 저장
+node experiments/photo-to-figure/worker.mjs --skip-3d            # 토이 이미지만 (Tripo 키 없을 때)
+node experiments/photo-to-figure/worker.mjs                      # 전시 중: 켜 두기 (Ctrl+C 한 번이면 진행 중인 것을 끝내고 종료)
+```
+
+추천 확인 순서: ① Supabase secret 키만 넣고 `FIGURE_MOCK=1 … --once` → 입구에서 테스트 등록 → DB·Storage에 `toy_2d`·`model_3d`가 생기는지 확인 ② OpenAI 키를 넣고 `--skip-3d` → 토이 이미지 품질·시간·비용 ③ Tripo 키를 넣고 전체.
+
+저장 용량: GLB는 텍스처 품질에 따라 한 개 수~수십 MB입니다. Supabase 무료 플랜 Storage는 전체 1GB·파일 하나 50MB라 체험자가 많거나 텍스처를 높이면 넘칠 수 있으니, 실제 크기를 보고 플랜이나 `TRIPO_TEXTURE_QUALITY`를 정합니다.
+
 ## 관찰 결과
 
 | 항목 | 결과 |
@@ -126,6 +158,9 @@ FIGURE_MOCK=1 node experiments/photo-to-figure/server.mjs  # 키 없이: 5초 �
 | 앱 배지 교체 (모의 모드, 가짜 카메라): 촬영 → 착지 → 변환 중 표시 → 토이 이미지로 교체 | 통과 (Chromium, 1920×1080) |
 | 서버 없음(python 서버)일 때 촬영 사진 유지 | 통과 |
 | 서버가 `.env`·`local-data/`·상위 경로를 막는지 | 통과 (404) |
+| 생성기 (가짜 Supabase REST·Storage + 가짜 OpenAI·Tripo): 할 일 고르기, pending→ready 저장, 서명 URL, 실패 재시도·횟수 제한, 오래된 pending 재시도, 동시 처리 제한, 모의 모드 | `node --test` 통과 (전체 16개) |
+| 생성기 실행 파일 (가짜 Supabase): 키 없을 때 안내, `--dry-run`, 모의 `--once`로 버킷 생성→업로드→ready, 오늘 이전 사진 건너뜀 | 통과 |
+| 팀 Supabase에 실제 연결 (secret 키, Storage 버킷·서명 URL) | **미검증** — secret 키 필요 |
 | 실제 OpenAI 이미지 생성 | **미검증** — API 키 필요 |
 | ChatGPT 결과와 ①·② 결과 비교 | **미검증** |
 | ②에서 `gpt-image-2.6-sunburst`를 도구 모델로 쓸 수 있는지 | **미검증** — API 참조에는 있으나 도구 가이드에는 2.5까지만 나옴. 오류 나면 `OPENAI_IMAGE_MODEL=gpt-image-2.5-sunburst` |
@@ -137,6 +172,7 @@ FIGURE_MOCK=1 node experiments/photo-to-figure/server.mjs  # 키 없이: 5초 �
 - 마스터 이미지가 356×509로 작습니다. 고해상도 원본이 있으면 결과가 좋아질 수 있습니다.
 - 마스터 토이 디자인의 출처를 확인해야 합니다. 기존 상품이라면 전시 전 팀 오리지널 캐릭터로 바꾸는 것을 검토합니다.
 - 체험자 사진이 외부 서비스(OpenAI, Tripo)로 전송됩니다. 전시장 안내 문구와 삭제 원칙이 필요합니다.
-- 실제 전시에서는 API 키를 키오스크(브라우저)에 두지 않고 중앙 PC 서버에서만 호출합니다. 이 실험 스크립트는 그 서버의 핵심 로직이 됩니다.
+- 실제 전시에서는 API 키를 키오스크(브라우저)에 두지 않고 중앙 PC 생성기(`worker.mjs`)에서만 호출합니다.
+- 키오스크·관리자 화면에서 `toy_2d`·`model_3d`를 보여 주는 부분은 아직 없습니다(디자이너 화면 확정 후).
 - 생성된 모델은 뼈대가 없습니다. 로봇 부위 전환(#17)과 연결하려면 Tripo 리깅 또는 부위 분리 방식을 따로 검토해야 합니다.
 - 인터넷이 끊기거나 생성이 실패하면 기본 캐릭터로 넘어가는 대체 흐름이 필요합니다.

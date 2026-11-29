@@ -188,6 +188,21 @@ async function download(url) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+// 토이 이미지(png) → Tripo 3D. 반환: { glb, preview(없으면 null), taskId, credits }
+// 모델 URL은 5분 뒤 만료되므로 작업이 끝나면 바로 내려받습니다.
+export async function makeModel(png, cfg, log = () => {}) {
+  const token = await uploadToTripo(png, cfg);
+  const taskId = await createModelTask(token, cfg);
+  log(`   작업 ${taskId}`);
+  let last = -1;
+  const task = await waitForTask(taskId, cfg, (t) => {
+    if (t.progress !== last) { last = t.progress; log(`   ${t.status} ${t.progress ?? 0}%`); }
+  });
+  const glb = await download(task.output.model_url);
+  const preview = task.output.rendered_image_url ? await download(task.output.rendered_image_url).catch(() => null) : null;
+  return { glb, preview, taskId, credits: task.credits_consumed ?? null };
+}
+
 // ---------- 전체 흐름 ----------
 export async function run({ photoPath, masterPath, outDir, imagePath = null, skip3d = false, cfg, log = console.log }) {
   await mkdir(outDir, { recursive: true });
@@ -217,21 +232,11 @@ export async function run({ photoPath, masterPath, outDir, imagePath = null, ski
   if (!skip3d) {
     log(`2/2 Tripo 3D 변환 중 (${cfg.tripoModel}) …`);
     const s = Date.now();
-    const token = await uploadToTripo(png, cfg);
-    const taskId = await createModelTask(token, cfg);
-    log(`   작업 ${taskId}`);
-    let last = -1;
-    const task = await waitForTask(taskId, cfg, (t) => {
-      if (t.progress !== last) { last = t.progress; log(`   ${t.status} ${t.progress ?? 0}%`); }
-    });
-    // 모델 URL은 5분 뒤 만료되므로 바로 내려받습니다.
-    const glb = await download(task.output.model_url);
+    const { glb, preview, taskId, credits } = await makeModel(png, cfg, log);
     await writeFile(path.join(outDir, 'model.glb'), glb);
-    if (task.output.rendered_image_url) {
-      await writeFile(path.join(outDir, 'tripo-preview.png'), await download(task.output.rendered_image_url)).catch(() => {});
-    }
-    report.steps.model = { seconds: (Date.now() - s) / 1000, taskId, credits: task.credits_consumed ?? null, bytes: glb.length };
-    log(`   완료 ${report.steps.model.seconds.toFixed(1)}초, ${task.credits_consumed ?? '?'} 크레딧 → model.glb`);
+    if (preview) await writeFile(path.join(outDir, 'tripo-preview.png'), preview);
+    report.steps.model = { seconds: (Date.now() - s) / 1000, taskId, credits, bytes: glb.length };
+    log(`   완료 ${report.steps.model.seconds.toFixed(1)}초, ${credits ?? '?'} 크레딧 → model.glb`);
   }
 
   report.totalSeconds = (Date.now() - t0) / 1000;
