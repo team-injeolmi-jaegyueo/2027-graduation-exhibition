@@ -26,11 +26,13 @@ export function config(env = process.env) {
     tripoBase: env.TRIPO_BASE_URL || 'https://openapi.tripo3d.ai/v3',
     tripoModel: env.TRIPO_MODEL || 'v3.1-20260211',
     tripoTextureQuality: env.TRIPO_TEXTURE_QUALITY || 'standard',
-    // 면(삼각형) 수 상한. 비우면 Tripo가 알아서(적응형) — v3.1은 약 75만 정점·43MB가 나와 키오스크·Storage에 무거움.
-    // 문서 권장: 웹 10,000~50,000, v3.x는 20,000 아래로 두지 말 것. 0이면 제한 없음
-    tripoFaceLimit: Number(env.TRIPO_FACE_LIMIT ?? 50000) || null,
-    // 'geometry' = meshopt 압축(v3.0 이상). 보는 쪽(three.js)에 MeshoptDecoder 가 필요해 기본은 끔
+    // 면(삼각형) 수 상한. 기본은 제한 없음(Tripo 적응형, v3.1에서 약 75만 정점) — 품질을 그대로 두고
+    // 크기는 아래 Draco 압축으로 줄인다. 줄이려면 문서 권장: 웹 10,000~50,000, v3.x는 20,000 아래 비권장
+    tripoFaceLimit: Number(env.TRIPO_FACE_LIMIT || 0) || null,
+    // Tripo 쪽 압축: 'geometry' = meshopt(v3.0 이상). 기본은 끄고 받은 뒤 Draco 로 압축한다
     tripoCompress: env.TRIPO_COMPRESS || null,
+    // 받은 GLB 압축: 'draco' = 고정밀 Draco(glb.mjs), 'none' = 그대로. NO23 시험 43.6MB → 6.6MB
+    glbCompress: env.FIGURE_GLB_COMPRESS || 'draco',
     tripoTimeoutMs: Number(env.TRIPO_TIMEOUT_SEC || 300) * 1000,
     pollMs: Number(env.TRIPO_POLL_MS || 2000), // 문서 권장: 2초마다, 초당 1회 이하
   };
@@ -239,11 +241,14 @@ export async function run({ photoPath, masterPath, outDir, imagePath = null, ski
   if (!skip3d) {
     log(`2/2 Tripo 3D 변환 중 (${cfg.tripoModel}) …`);
     const s = Date.now();
-    const { glb, preview, taskId, credits } = await makeModel(png, cfg, log);
+    const { glb: raw, preview, taskId, credits } = await makeModel(png, cfg, log);
+    const { compressGlb } = await import('./glb.mjs'); // 3D 만들 때만 압축 패키지를 불러옴(npm install 필요)
+    const { glb, compression } = await compressGlb(raw, cfg.glbCompress);
     await writeFile(path.join(outDir, 'model.glb'), glb);
+    if (compression) await writeFile(path.join(outDir, 'model-original.glb'), raw);
     if (preview) await writeFile(path.join(outDir, 'tripo-preview.png'), preview);
-    report.steps.model = { seconds: (Date.now() - s) / 1000, taskId, credits, bytes: glb.length };
-    log(`   완료 ${report.steps.model.seconds.toFixed(1)}초, ${credits ?? '?'} 크레딧 → model.glb`);
+    report.steps.model = { seconds: (Date.now() - s) / 1000, taskId, credits, bytes: glb.length, originalBytes: raw.length, compression };
+    log(`   완료 ${report.steps.model.seconds.toFixed(1)}초, ${credits ?? '?'} 크레딧 → model.glb ${(glb.length / 1e6).toFixed(1)}MB${compression ? ` (${compression}, 원본 ${(raw.length / 1e6).toFixed(1)}MB → model-original.glb)` : ''}`);
   }
 
   report.totalSeconds = (Date.now() - t0) / 1000;
