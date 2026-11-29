@@ -31,7 +31,7 @@ for (const f of readdirSync(here).filter(f => f.endsWith('.test.sql')).sort()) {
 // 시험은 rollback으로 끝나야 한다: 남은 행이 없고 번호 시퀀스도 처음 그대로인지
 const left = (await db.query('select (select count(*) from public.participants)::int n, (select count(*) from private.kiosk_keys)::int k')).rows[0];
 const seq = (await db.query('select last_value::int v, is_called c from public.participant_no_seq')).rows[0];
-if (left.n || left.k || seq.v !== 17 || seq.c) { failed++; console.error('\n시험 뒤에 데이터가 남음', left, seq); }
-else console.log('\n남은 데이터 없음, 번호 시퀀스 그대로(NO17부터)');
+if (left.n || left.k || seq.v !== 1 || seq.c) { failed++; console.error('\n시험 뒤에 데이터가 남음', left, seq); }
+else console.log('\n남은 데이터 없음, 번호 시퀀스 그대로(NO01부터)');
 await db.close();
 if (failed) { console.error(`\n${failed}개 시험 파일 실패`); process.exit(1); }
