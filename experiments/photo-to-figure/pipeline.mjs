@@ -26,6 +26,11 @@ export function config(env = process.env) {
     tripoBase: env.TRIPO_BASE_URL || 'https://openapi.tripo3d.ai/v3',
     tripoModel: env.TRIPO_MODEL || 'v3.1-20260211',
     tripoTextureQuality: env.TRIPO_TEXTURE_QUALITY || 'standard',
+    // 면(삼각형) 수 상한. 비우면 Tripo가 알아서(적응형) — v3.1은 약 75만 정점·43MB가 나와 키오스크·Storage에 무거움.
+    // 문서 권장: 웹 10,000~50,000, v3.x는 20,000 아래로 두지 말 것. 0이면 제한 없음
+    tripoFaceLimit: Number(env.TRIPO_FACE_LIMIT ?? 50000) || null,
+    // 'geometry' = meshopt 압축(v3.0 이상). 보는 쪽(three.js)에 MeshoptDecoder 가 필요해 기본은 끔
+    tripoCompress: env.TRIPO_COMPRESS || null,
     tripoTimeoutMs: Number(env.TRIPO_TIMEOUT_SEC || 300) * 1000,
     pollMs: Number(env.TRIPO_POLL_MS || 2000), // 문서 권장: 2초마다, 초당 1회 이하
   };
@@ -156,6 +161,8 @@ export async function createModelTask(fileToken, cfg) {
     pbr: true,
     texture_quality: cfg.tripoTextureQuality,
   };
+  if (cfg.tripoFaceLimit) body.face_limit = cfg.tripoFaceLimit;
+  if (cfg.tripoCompress) body.compress = cfg.tripoCompress;
   const data = await tripo(cfg, '/generation/image-to-model', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

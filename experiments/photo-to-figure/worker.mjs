@@ -77,7 +77,7 @@ export async function processJob(job, { store, cfg, mock, master, mockModel, moc
       if (mock) { await sleep(mockDelayMs); out = { glb: await readFile(mockModel), preview: null, taskId: null, credits: null }; }
       else out = await makeModel(png, cfg, (line) => log(`${tag}${line}`));
       buf = out.glb; type = 'model/gltf-binary';
-      meta = { model: mock ? 'mock' : cfg.tripoModel, texture_quality: mock ? undefined : cfg.tripoTextureQuality, task_id: out.taskId, credits: out.credits };
+      meta = { model: mock ? 'mock' : cfg.tripoModel, texture_quality: mock ? undefined : cfg.tripoTextureQuality, face_limit: mock ? undefined : cfg.tripoFaceLimit, task_id: out.taskId, credits: out.credits };
       if (out.preview) {
         const previewPath = `${id}/model_3d-preview.png`;
         await store.upload(previewPath, out.preview, 'image/png');

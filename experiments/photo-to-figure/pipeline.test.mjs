@@ -90,7 +90,7 @@ test('사진 → 이미지 → 3D 전체 흐름', async () => {
     assert.match(seen.edits.prompt, /^Create one new character/);
     // Tripo: 업로드 토큰으로 작업 생성
     assert.equal(seen.upload.auth, 'Bearer tsk-test');
-    assert.deepEqual(seen.task, { input: 'file_abc', model: 'v3.1-20260211', texture: true, pbr: true, texture_quality: 'standard' });
+    assert.deepEqual(seen.task, { input: 'file_abc', model: 'v3.1-20260211', texture: true, pbr: true, texture_quality: 'standard', face_limit: 50000 });
     assert.equal(seen.polls, 3);
     assert.equal((await readFile(path.join(out, 'model.glb'), 'utf8')), 'glTF-binary');
     assert.deepEqual(await readFile(path.join(out, 'figure.png')), PNG);
@@ -184,4 +184,12 @@ test('잘못된 OPENAI_ROUTE 를 거부', async () => {
 test('지원하지 않는 형식 거부', () => {
   assert.equal(mimeOf('a.JPG'), 'image/jpeg');
   assert.throws(() => mimeOf('a.heic'), /지원하지 않는/);
+});
+
+test('TRIPO_FACE_LIMIT·TRIPO_COMPRESS 를 작업 요청에 넣고, 0이면 면 수 제한을 뺀다', () => {
+  assert.equal(config({}).tripoFaceLimit, 50000);
+  assert.equal(config({}).tripoCompress, null);
+  assert.equal(config({ TRIPO_FACE_LIMIT: '0' }).tripoFaceLimit, null);
+  assert.equal(config({ TRIPO_FACE_LIMIT: '30000', TRIPO_COMPRESS: 'geometry' }).tripoFaceLimit, 30000);
+  assert.equal(config({ TRIPO_COMPRESS: 'geometry' }).tripoCompress, 'geometry');
 });
