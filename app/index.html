@@ -965,7 +965,7 @@
   /* 체험자 3D 모델(#74)이 있으면 그림 대신 캔버스 — 로봇 재질·스캔 높이는 3D 안에서 그림 */
   .rs-fig .rs-3d { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
   .rs-fig.has3d .rs-3d { display: block; }
-  .rs-fig.has3d > img, .rs-fig.has3d .rs-robot { display: none; }
+  .rs-fig.has3d > img, .rs-fig.has3d .rs-robot, .rs-fig.has3d .rs-scan { display: none; }   /* 3D 는 스캔 선도 3D 안에 그림 */
   /* 로봇 재질 = 같은 몸에 흰 플라스틱 + 푸른 이음새 + 패널 선. 발끝부터 --cut 높이만큼만 보임 */
   .rs-robot { clip-path: inset(var(--cut, 100%) 0 0 0); }
   .rs-robot img { filter: grayscale(1) brightness(1.75) contrast(1.05); }
@@ -3391,7 +3391,8 @@
   /* ───────── 결과 화면 인물: 체험자별 3D 모델 (#74) ─────────
      중앙 PC 생성기(#23, experiments/photo-to-figure/worker.mjs)가 만든 participant_media 'model_3d'
      (Draco 압축 GLB, meta.url = 서명 URL)를 불러와 왼쪽 인물 그림 대신 띄운다.
-     약간 위에서 본 정면에서 천천히 돌고, 로봇화는 발끝부터 점수만큼 금속 재질로 바뀐다(그림 연출과 같은 규칙).
+     약간 위에서 본 정면을 0도로 -75도~75도 사이를 천천히 오가고, 로봇화는 발끝부터 점수만큼 금속 재질로 바뀐다(그림 연출과 같은 규칙).
+     스캔 선은 모델을 자르는 높이에 놓인 빛의 고리라 모델의 경계와 항상 맞는다.
      3D가 없거나(만드는 중·실패·로컬 모드) 불러오지 못하면 기존 그림을 그대로 쓴다.
      면접 중(카드 태그·섹션 끝)에 미리 받아 두므로 결과 화면에서는 보통 기다리지 않는다.
      확인용: localhost 에서는 ?figure3d=<GLB 주소> 로 아무 체험자 없이 띄워 볼 수 있다. */
@@ -3400,8 +3401,9 @@
     top: .116, bottom: .913,        // 그림과 같은 몸 위치(세로 비율): 머리 끝·발끝
     tilt: 11 * Math.PI / 180,       // 카메라가 내려다보는 각도
     face: -Math.PI / 2,             // Tripo 모델은 +X 를 보고 있어 카메라 쪽(+Z)으로 돌림
+    swing: 75 * Math.PI / 180,      // 정면 기준 좌우 최대 각도
     start: -.32,                    // 처음 보이는 각도: 정면에서 살짝 옆
-    spin: Math.PI * 2 / 22,         // 한 바퀴 22초
+    period: 16,                     // 좌우 한 번 왕복 16초
     decoder: 'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/libs/draco/gltf/',
   };
   let fig3dGfx = null, fig3dModel = null, fig3dRaf = 0;
@@ -3439,7 +3441,17 @@
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 100);
     // 로봇화 높이: 위쪽은 원래 모습, 아래쪽은 로봇 재질 (월드 y, 발끝 0 · 머리 끝 1)
     const cut = { human: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), robot: new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), line: { value: 0 } };
-    fig3dGfx = { THREE, renderer, scene, camera, loader, cut, clock: new THREE.Clock() };
+    // 스캔 선: 자르는 높이에 놓인 수평 빛 고리(가장자리가 밝고 안은 옅게). 모델 앞은 가리고 뒤는 가려짐
+    const tex = document.createElement('canvas'); tex.width = tex.height = 256;
+    const tx = tex.getContext('2d'), grad = tx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(118,177,241,.10)'); grad.addColorStop(.8, 'rgba(118,177,241,.22)');
+    grad.addColorStop(.92, 'rgba(237,244,255,1)'); grad.addColorStop(.97, 'rgba(118,177,241,.55)'); grad.addColorStop(1, 'rgba(118,177,241,0)');
+    tx.fillStyle = grad; tx.fillRect(0, 0, 256, 256);
+    const ringMap = new THREE.CanvasTexture(tex); ringMap.colorSpace = THREE.SRGBColorSpace;
+    const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.MeshBasicMaterial({
+      map: ringMap, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false }));
+    ring.rotation.x = -Math.PI / 2; ring.renderOrder = 1; scene.add(ring);
+    fig3dGfx = { THREE, renderer, scene, camera, loader, cut, ring, clock: new THREE.Clock() };
     return fig3dGfx;
   }
 
@@ -3521,11 +3533,11 @@
     return p;
   }
 
-  // 로봇화 cur% → 3D 자르는 높이, 스캔 선 위치(.rs-fig 세로 비율 %)
+  // 로봇화 cur% → 3D 자르는 높이와 스캔 고리 높이
   function fig3dCut(cur) {
     const { cut } = fig3dGfx, m = fig3dModel, y = cur > 0 ? cur / 100 : -.01;
     cut.human.constant = -y; cut.robot.constant = y; cut.line.value = y;
-    return ((m.viewTop - Math.max(y, 0) * Math.cos(FIG3D.tilt)) / m.viewH * 100) + '%';
+    fig3dGfx.ring.position.y = Math.max(y, 0);
   }
 
   function fig3dShow(m) {
@@ -3534,12 +3546,20 @@
     camera.left = -halfW; camera.right = halfW; camera.top = m.viewTop; camera.bottom = m.viewTop - m.viewH;
     camera.position.set(0, sin * 20, cos * 20); camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
     renderer.setPixelRatio(gfxPR()); renderer.setSize(FIG3D.w, FIG3D.h, false);
-    m.spin.rotation.y = FIG3D.start;
+    const { ring } = fig3dGfx;
+    ring.scale.setScalar(Math.min(m.r * 1.45, halfW * .86)); ring.material.opacity = 0;
+    // 정면 0도 기준 ±swing 사이를 사인으로 오감(끝에서 천천히 멈췄다 돌아옴). start 각도에서 시작
+    let phase = Math.asin(Math.max(-1, Math.min(1, FIG3D.start / FIG3D.swing)));
     cancelAnimationFrame(fig3dRaf); clock.getDelta();
     const tick = () => {
       if (!res.classList.contains('on') || fig3dModel !== m) { fig3dRaf = 0; return; }
       fig3dRaf = requestAnimationFrame(tick);
-      m.spin.rotation.y += Math.min(clock.getDelta(), .1) * FIG3D.spin;
+      const dt = Math.min(clock.getDelta(), .1);
+      phase += dt * Math.PI * 2 / FIG3D.period;
+      m.spin.rotation.y = FIG3D.swing * Math.sin(phase);
+      // 스캔 중에만 보이고, 멈추면 천천히 사라짐(그림의 .rs-scan 과 같은 때)
+      const on = res.classList.contains('scan') && !res.classList.contains('stopped');
+      ring.material.opacity += ((on ? 1 : 0) - ring.material.opacity) * Math.min(1, dt * (on ? 10 : 2.2));
       renderer.render(scene, camera);
     };
     tick();
@@ -3611,7 +3631,7 @@
     // 3D 가 아직이면 조금만 더 기다리고, 그래도 없으면 그림으로
     const [m3] = await Promise.all([Promise.race([fig3dP, wait(2500).then(() => null)]), wait(700)]); if (!ok()) return;
     if (m3 && m3 === fig3dModel) {
-      setCut = cur => fig.style.setProperty('--line', fig3dCut(cur));
+      setCut = fig3dCut;
       setCut(0); fig.classList.add('has3d'); fig3dShow(m3);
     }
     res.classList.add('show');
