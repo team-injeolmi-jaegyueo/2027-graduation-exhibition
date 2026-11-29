@@ -3166,11 +3166,13 @@
     const run = figureRun;
     try {
       const m = await PSx.media(u.id, 'toy_2d'), url = m?.status === 'ready' && m.meta?.url;
-      if (!url || (m.meta.url_expires_at && Date.parse(m.meta.url_expires_at) < Date.now())) return;
+      if (!url) return console.info(`[figure] NO${u.no} 토이 이미지 없음(${m?.status || '없음'}) → 촬영 사진`);
+      if (m.meta.url_expires_at && Date.parse(m.meta.url_expires_at) < Date.now()) return console.warn('[figure] 토이 이미지 주소가 만료됨 → 촬영 사진');
       await new Promise((ok, no) => { const im = new Image(); im.onload = ok; im.onerror = () => no(new Error('이미지를 받지 못함')); im.src = url; });
       if (run !== figureRun || curId !== u.id) return;   // 그새 다른 체험자로 바뀜
       figureUrl = url;
       showFigure();
+      console.info(`[figure] NO${u.no} 배지 얼굴을 토이 이미지로`);
     } catch (e) {
       if (run === figureRun) console.warn('[figure] 토이 이미지를 불러오지 못해 촬영 사진 유지:', e.message);
     }
@@ -5073,10 +5075,11 @@
     flowRestoreAnswers(u);
     toSectionDirect(u.job || 'design');
     profileImg.parentElement.classList.toggle('ph', !hadCam);
-    loadToyFace(u);   // 배지 얼굴을 AI 토이 이미지로(있으면, #81)
+    const toy = loadToyFace(u);   // 배지 얼굴을 AI 토이 이미지로(있으면, #81)
     stage.dataset.person = u.no;
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     if (idx > 0 && idx < SECTIONS.length) goSection(idx); else replaySectionIn();
+    await Promise.race([toy, wait(3000)]);   // 카드 확인 화면이 도는 동안 받아 두어, 화면이 닫힐 때 이미 바뀌어 있게(최대 3초)
   }
   function flowKioskBegin(u, quiet) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제. quiet = 카드 태그 화면에서 이미 확인을 보여 줌
     const key = SECTIONS[curSec].key;
