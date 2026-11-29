@@ -3096,7 +3096,7 @@
     clearTimeout(nfcTimer);
     nfcDlg.classList.remove('closing', 'wide');
     nfcSet('wait', '지원자님의 카드를 태그해주세요');
-    document.getElementById('nfcSkip').hidden = !!PS.ready;   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기
+    document.getElementById('nfcSkip').hidden = !!PS.ready || MODE === 'kiosk';   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기. 키오스크는 등록된 카드가 있어야 함
     document.activeElement?.blur();
     nfcDlg.classList.add('open'); nfcDlg.setAttribute('aria-hidden', 'false'); SFX.play('open');
     nfcTimer = setTimeout(() => nfcDlg.classList.add('wide'), 380);   // 알약이 내려온 뒤 패널로 펼쳐짐
@@ -4492,11 +4492,11 @@
   }, { capture: true, passive: true }));
   playLogoIntro();
 
-  function resetFlow() {
+  function resetFlow(keepNfc) {   // keepNfc: 키오스크가 카드 태그 화면 뒤에서 체험자를 불러올 때 태그 화면은 그대로 둠
     logoIntroEnd(); if (typeof resReset === 'function') resReset();
     busy = false; qRun++; clearInterval(qTick); stopDesignTest(); stopArcade();
     endDialog(); stopCam();
-    [guide, photo, nfcDlg].forEach(el => { el.classList.remove('open', 'closing', 'wide', 'cam', 'shot', 'nocam', 'counting', 'flash', 'verified'); el.setAttribute('aria-hidden', 'true'); });
+    (keepNfc ? [guide, photo] : [guide, photo, nfcDlg]).forEach(el => { el.classList.remove('open', 'closing', 'wide', 'cam', 'shot', 'nocam', 'counting', 'flash', 'verified'); el.setAttribute('aria-hidden', 'true'); });
     document.querySelectorAll('.photo-fly').forEach(n => n.remove());
     delete stage.dataset.section; delete stage.dataset.q; delete stage.dataset.end; delete stage.dataset.job;
     secQ.classList.remove('q-out');
@@ -4727,7 +4727,7 @@
   const firstOpenSection = u => { const i = SECTIONS.findIndex(s => !u.progress?.[s.key]?.finished_at); return i < 0 ? SECTIONS.length : i; };
   const gateToast = () => cardToast(`SECTION ${SECTIONS[curSec].no} ${SECTIONS[curSec].name} · 카드를 리더기에 대 주세요`, 'ok', 0);
   function flowKioskHint() { gateToast(); SFX.play('fail'); }
-  // 카드 대기: SECTION 01 안내, 체험자 없음
+  // 카드 대기(키오스크 첫 화면): SECTION 01 안내 위에 NFC 카드 태그 화면(Figma 'SECTION 03 /Personality' NFC 프레임), 체험자 없음
   function flowKioskGate() {
     resetFlow();
     curId = null; saveUsers(); applyUser();
@@ -4738,7 +4738,8 @@
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     document.querySelector('#section .sec-say').textContent = '준비되셨다면 카드를 리더기에 대 주세요!';
     delete stage.dataset.person;
-    gateToast();
+    cardToastEl.classList.remove('on');   // 앞사람 때 남은 안내 토스트
+    openNfc();
   }
   // 이전 응답으로 answers·꼬리 질문 되살림(이어 하기·결과 다시 보기·최종 전시의 다른 키오스크)
   function flowRestoreAnswers(u) {
@@ -4755,10 +4756,10 @@
     if (last >= 0 && pick != null) qSeq.values = [...QUESTIONS.values.slice(0, last + 1), QUESTIONS.values[last].next[pick]];
   }
   // 체험자를 화면에 올림: 직무·사진 배지 + idx 섹션 안내
-  async function flowKioskShow(u, idx) {
+  async function flowKioskShow(u, idx, keepNfc) {
     let photoData = null;
     if ((u.mediaKinds || []).includes('photo')) { try { photoData = (await PS.media(u.id, 'photo'))?.data || null; } catch (e) { console.warn('[kiosk] 사진을 불러오지 못함', e); } }
-    resetFlow();
+    resetFlow(keepNfc);
     capturedPhoto = photoData; hadCam = !!photoData; portraitPhoto = await portraitFrom(photoData);
     curId = u.id; saveUsers(); applyUser();
     flowRestoreAnswers(u);
@@ -4768,11 +4769,11 @@
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     if (idx > 0 && idx < SECTIONS.length) goSection(idx); else replaySectionIn();
   }
-  function flowKioskBegin(u) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제
+  function flowKioskBegin(u, quiet) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제. quiet = 카드 태그 화면에서 이미 확인을 보여 줌
     const key = SECTIONS[curSec].key;
     u.progress = { ...u.progress, [key]: { ...u.progress?.[key], started_at: u.progress?.[key]?.started_at || new Date().toISOString() } };
     PS.section(u.id, key, 'start').catch(e => console.warn('[kiosk] 섹션 시작 기록 실패', e));
-    cardToast(`NO${u.no} 확인! ${SECTIONS[curSec].name} 영역을 시작합니다`, 'ok', 2400); SFX.play('success');
+    if (!quiet) { cardToast(`NO${u.no} 확인! ${SECTIONS[curSec].name} 영역을 시작합니다`, 'ok', 2400); SFX.play('success'); }
     setTimeout(() => { if (flowPerson() === u && !stage.dataset.q && !stage.dataset.dt) beginSection(); }, 900);
   }
   async function flowKioskTag(uid) {
@@ -4786,25 +4787,38 @@
       cardToast(`다른 분의 카드예요. NO${cur.no}님의 면접이 진행 중이에요`, 'err'); SFX.play('fail'); return;   // 면접 중 다른 카드
     }
     // 처음 대는 카드(또는 앞사람이 결과까지 본 뒤 다음 사람)
-    cardToast('카드를 확인하는 중…', 'ok', 0);
+    // 첫 화면의 NFC 카드 태그 화면이 열려 있으면 확인 중·실패·확인을 그 화면 안에서 보여 줌
+    const gate = nfcOn();
+    if (gate) nfcSet('busy', '카드를 확인하고 있어요'); else cardToast('카드를 확인하는 중…', 'ok', 0);
     let p;
     try { p = await PS.lookup(uid); }
     catch (e) {
       (e.code === 'P0002' ? console.warn : console.error)('[kiosk]', e.message);
-      cardToast(e.code === 'P0002' ? '등록되지 않은 카드예요. 입구에서 사진 촬영과 카드 등록을 먼저 해 주세요' : flowErr(e), 'err', 4000); SFX.play('fail');
+      const msg = e.code === 'P0002' ? '등록되지 않은 카드예요. 입구에서 사진 촬영과 카드 등록을 먼저 해 주세요' : flowErr(e);
+      SFX.play('fail');
+      if (gate) return nfcFail(msg);
+      cardToast(msg, 'err', 4000);
       setTimeout(() => { if (!flowPerson()) gateToast(); }, 4000);
       return;
     }
     const u = flowUser(p); u.mediaKinds = (p.media || []).filter(m => m.has_data || m.storage_path).map(m => m.kind);
-    if (p.finished) {   // 다 끝낸 카드: 결과만
-      await flowKioskShow(u, 0);
-      cardToast(`NO${u.no}님은 면접을 마쳤어요. 결과를 다시 보여 드릴게요`, 'ok', 3000); SFX.play('success');
+    const idx = p.finished ? 0 : firstOpenSection(u);   // 다 끝낸 카드는 결과만
+    await flowKioskShow(u, idx, gate);   // 태그 화면 뒤에서 배지·섹션 안내를 미리 준비
+    if (gate) {   // 확인 표시를 잠깐 보여 준 뒤 태그 화면을 닫고 바로 이어 감
+      const rest = 900 - (performance.now() - nfcBusyAt);   // 링이 도는 모습을 잠깐은 보여 줌
+      if (rest > 0) await wait(rest);
+      nfcSet('ok', p.finished ? `NO${u.no} 지원자님은 면접을 마쳤어요. 결과를 보여 드릴게요` : `NO${u.no} 지원자님, ${SECTIONS[curSec].name} 영역을 시작합니다`, '확인되었습니다');
+      SFX.play('success');
+      await wait(1600);
+      if (flowPerson() !== u) return;
+      await new Promise(r => closeNfc(r));
+    }
+    if (p.finished) {
+      if (!gate) { cardToast(`NO${u.no}님은 면접을 마쳤어요. 결과를 다시 보여 드릴게요`, 'ok', 3000); SFX.play('success'); }
       replayingResult = true; showEnd(); replayingResult = false;
       return;
     }
-    const idx = firstOpenSection(u);
-    await flowKioskShow(u, idx);
-    flowKioskBegin(u);
+    flowKioskBegin(u, gate);
   }
   // 섹션 끝·면접 완료 기록
   stage.addEventListener('sectionend', e => {
@@ -4984,7 +4998,7 @@
     else if (view() === 'jobs' && dy > 0) goHome();
   }, { passive: true });
   addEventListener('keydown', e => {
-    if (nfcOn()) { if (e.key === 'Escape') closeNfc(); return; }
+    if (nfcOn()) { if (e.key === 'Escape' && MODE !== 'kiosk') closeNfc(); return; }   // 키오스크의 첫 화면은 닫지 않음
     if (stage.dataset.section === 'on' && !guideOn()) return;
     if (guideOn()) { if (e.key === 'Escape') { if (isOpen(photo)) closePhoto(); else closeGuide(); } return; }
     if (choosing) { if (/^[1-9]$/.test(e.key)) { SFX.play('select'); pickAnswer(+e.key - 1); } return; }   // 숫자키로도 답변 선택, 엔터는 포커스된 버튼에
