@@ -491,6 +491,33 @@
   /* 면접진행안내·사진촬영안내 배경 — 앞 화면처럼 밝게 흐린 대기실이 비치도록 (패널은 원본 그대로) */
   .guide:not(.cam) .guide-dim { background: rgba(246,248,252,.5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
   .gp-scan { background: linear-gradient(90deg, rgba(22,96,255,0), #9cc2ff 15%, var(--gray-0) 50%, #9cc2ff 85%, rgba(22,96,255,0)); box-shadow: 0 0 18px 4px rgba(22,96,255,.45); }
+  /* ═════════ 면접 시작 안내 (입구 등록 완료) — Figma 시안 없음: 면접진행안내 패널·글씨 체계를 그대로 씀 ═════════
+     촬영 사진 배지 + "이제 면접이 시작됩니다!" + 키오스크 안내 → 확인(또는 시간이 지나면) 처음 화면으로 */
+  #ready .gp-content { top: 106px; height: 738px; justify-content: center; gap: 64px; }
+  #ready .gp-top { gap: 64px; }
+  .rd-main { display: flex; align-items: center; gap: 56px; }
+  .rd-face { position: relative; flex: none; width: 216px; height: 216px; padding: 6px; border-radius: 50%; box-sizing: border-box;
+    background: conic-gradient(from 200deg, var(--blue-400), var(--blue-200), var(--periwinkle-400), var(--blue-400));
+    box-shadow: 0 0 40px rgba(95,200,255,.45); }
+  .rd-face img { width: 100%; height: 100%; display: block; border-radius: 50%; object-fit: cover; background: #0b1440; }
+  .rd-face.shot img { transform: scaleX(-1); }   /* 거울 모드로 찍힌 사진을 다시 뒤집음(프로필 배지와 같음) */
+  .rd-text { align-items: flex-start; gap: 12px; width: auto; text-align: left; }
+  .rd-who { display: flex; align-items: center; gap: 12px; color: var(--gray-25); }
+  .rd-who em { padding: 2px 14px; border-radius: 0 var(--r-20) 0 var(--r-20); background: rgba(168,222,251,.16); border: 1px solid rgba(168,222,251,.45);
+    font-weight: 700; font-size: var(--fs-22); }
+  .rd-big { font-weight: 700; font-size: var(--fs-60); line-height: var(--lh-80); letter-spacing: -0.02em; color: var(--gray-0); white-space: nowrap;
+    text-shadow: 0 0 24px rgba(120,190,255,.55); }
+  .rd-text .gp-lines { gap: 4px; margin-top: 8px; color: rgba(251,252,254,.86); }
+  .rd-end { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .rd-back { margin: 0; font: 500 var(--fs-20)/var(--lh-28) var(--font-sans); color: rgba(251,252,254,.7); }
+  .rd-back span { font-variant-numeric: tabular-nums; }
+  .rd-face { opacity: 0; }
+  .guide.ready.open .rd-face { animation: chipIn .6s cubic-bezier(.2,1.3,.4,1) .95s both; }
+  .guide.ready.open .gp-text > p { animation-delay: 1.05s; }
+  .guide.ready.open .rd-big { animation-delay: 1.15s; }
+  .guide.ready.open .gp-lines > p { animation-delay: calc(1.3s + var(--i) * .09s); }
+  .guide.ready.open .rd-end > * { animation: rise2 .6s cubic-bezier(.2,.8,.2,1) 1.6s both; }
+  .guide.ready.closing .rd-face { opacity: 1; animation: none; }
 
 
   /* ═════════ NFC 카드 태그 (Figma 879:918) ═════════
@@ -2336,6 +2363,54 @@
     </div>
   </div>
 
+  <!-- ═════════ 면접 시작 안내 — 입구 등록 완료 후. Figma 시안이 없어 면접진행안내·사진촬영안내 패널과 글씨를 그대로 씀 ═════════ -->
+  <div class="guide ready" id="ready" role="dialog" aria-modal="true" aria-labelledby="readyTitle" aria-hidden="true">
+    <div class="guide-dim"></div>
+    <div class="gp-fx" aria-hidden="true"><span class="gp-scan up"></span><span class="gp-scan down"></span></div>
+    <div class="gp">
+      <div class="gp-body"></div>
+      <svg class="gp-frame" viewBox="0 0 1500 860" aria-hidden="true">
+        <defs>
+          <linearGradient id="gp-head3" x1="0" y1="0" x2="0" y2="106" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#414995" /><stop offset="1" stop-color="#0A0D27" stop-opacity=".45" />
+          </linearGradient>
+        </defs>
+        <path d="M42 16H1458L1484 42V818L1458 844H42L16 818V42L42 16Z" stroke="#2C64A8" stroke-opacity=".55" fill="none" />
+        <path d="M38 4H1462L1496 38V106H1300L1282 96H218L200 106H4V38L38 4Z" fill="url(#gp-head3)" />
+        <path d="M14 106H200L218 96H1282L1300 106H1486" stroke-width="1.2" stroke="#2F6CB8" stroke-opacity=".7" fill="none" />
+      </svg>
+      <img class="gp-halo" src="../assets/images/popup/halo.svg" alt="" />
+      <img class="outer" src="../assets/images/popup/outer-line.svg" alt="" />
+      <img class="corners" src="../assets/images/popup/corners.svg" alt="" />
+      <img class="side" src="../assets/images/popup/side.svg" alt="" />
+
+      <div class="gp-content">
+        <div class="gp-top">
+          <div class="gp-title">
+            <img class="l" src="../assets/images/popup/union.svg" alt="" />
+            <h2 id="readyTitle">면접 시작 안내</h2>
+            <img class="r" src="../assets/images/popup/union.svg" alt="" />
+          </div>
+          <div class="rd-main">
+            <div class="rd-face"><img id="readyFace" src="../assets/images/badge/human-me.png" alt="" /></div>
+            <div class="gp-text rd-text">
+              <p class="rd-who"><em id="readyNo">NO17</em><span id="readyWho">디자인 직무 지원자님</span></p>
+              <p class="rd-big">이제 면접이 시작됩니다!</p>
+              <div class="gp-lines">
+                <p style="--i:0">받으신 카드를 들고 면접 키오스크로 이동해 주세요.</p>
+                <p style="--i:1">각 영역을 시작하기 전에 카드를 리더기에 태그하면 됩니다.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="rd-end">
+          <button class="gp-ok ds-btn-station" data-type="gradient" id="readyOk" type="button"><i class="glow"><img src="../assets/images/popup/glow.svg" alt="" /></i><span>확인</span></button>
+          <p class="rd-back" aria-live="off"><span id="readyCount">10</span>초 후 처음 화면으로 돌아갑니다</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
 
   <!-- ═════════ NFC 카드 태그 (Figma 879:918) — 인성 영역 시작 전. 위쪽 섬이 펼쳐짐 → 태그 → 링 → 체크 → 접히며 시작 ═════════ -->
   <div class="nfc" id="nfc" role="dialog" aria-modal="true" aria-labelledby="nfcTitle" aria-hidden="true">
@@ -2852,8 +2927,9 @@
   /* ───────── 안내 팝업 공통 (빛줄기 → 위아래로 열림 / 접힘) ───────── */
   const guide = document.getElementById('guide');
   const photo = document.getElementById('photo');
+  const readyDlg = document.getElementById('ready');   // 면접 시작 안내(입구 등록 완료)
   const isOpen = el => el.classList.contains('open');
-  const guideOn = () => isOpen(guide) || isOpen(photo);
+  const guideOn = () => isOpen(guide) || isOpen(photo) || isOpen(readyDlg);
   function openDlg(el) {
     if (isOpen(el)) return;
     el.classList.remove('closing'); void el.offsetWidth;
@@ -3101,7 +3177,7 @@
     clearTimeout(nfcTimer);
     nfcDlg.classList.remove('closing', 'wide');
     nfcSet('wait', '지원자님의 카드를 태그해주세요');
-    document.getElementById('nfcSkip').hidden = !!PS.ready;   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기
+    document.getElementById('nfcSkip').hidden = !!PS.ready || MODE === 'kiosk';   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기. 키오스크는 등록된 카드가 있어야 함
     document.activeElement?.blur();
     nfcDlg.classList.add('open'); nfcDlg.setAttribute('aria-hidden', 'false'); SFX.play('open');
     nfcTimer = setTimeout(() => nfcDlg.classList.add('wide'), 380);   // 알약이 내려온 뒤 패널로 펼쳐짐
@@ -4662,11 +4738,11 @@
   }, { capture: true, passive: true }));
   playLogoIntro();
 
-  function resetFlow() {
+  function resetFlow(keepNfc) {   // keepNfc: 키오스크가 카드 태그 화면 뒤에서 체험자를 불러올 때 태그 화면은 그대로 둠
     logoIntroEnd(); if (typeof resReset === 'function') resReset();
     busy = false; qRun++; clearInterval(qTick); stopDesignTest(); stopArcade();
     endDialog(); stopCam();
-    [guide, photo, nfcDlg].forEach(el => { el.classList.remove('open', 'closing', 'wide', 'cam', 'shot', 'nocam', 'counting', 'flash', 'verified'); el.setAttribute('aria-hidden', 'true'); });
+    (keepNfc ? [guide, photo, readyDlg] : [guide, photo, nfcDlg, readyDlg]).forEach(el => { el.classList.remove('open', 'closing', 'wide', 'cam', 'shot', 'nocam', 'counting', 'flash', 'verified'); el.setAttribute('aria-hidden', 'true'); });
     document.querySelectorAll('.photo-fly').forEach(n => n.remove());
     delete stage.dataset.section; delete stage.dataset.q; delete stage.dataset.end; delete stage.dataset.job;
     secQ.classList.remove('q-out');
@@ -4827,7 +4903,7 @@
                      다음 섹션부터는 같은 카드인지 확인. 다 끝낸 카드는 결과만 다시 보여 줌
      디자인 전이라 새 화면 없이 기존 화면 + 상단 토스트로만 안내한다. */
   const FLOW_IDLE_MS = 3 * 60 * 1000;   // 이만큼 아무 입력이 없으면 처음 화면으로
-  const FLOW_HOME_MS = 6000;            // 입구 등록 완료 후 홈으로 돌아가기까지
+  const FLOW_HOME_MS = 10000;           // 입구 등록 완료(면접 시작 안내) 후 홈으로 돌아가기까지
   // 리더기·카드가 하나뿐일 때(중간전시): 입구 주소에 ?card=<카드 번호>를 붙이면 촬영 후 '확인'만 눌러도 그 카드로 등록.
   // 같은 카드를 다음 사람이 다시 쓰면 이전 사람과의 연결만 끊기고 기록은 남는다
   const REG_CARD = MODE === 'register' ? (new URLSearchParams(location.search).get('card') || '').trim() || null : null;
@@ -4878,19 +4954,43 @@
       for (const d of regLobby) { (u.answers ||= []).push({ section: 'lobby', detail: d, answered_at: new Date().toISOString() }); PS.answer(u.id, 'lobby', d); }
       u.answerCount = (u.answers || []).length; regLobby = []; regPending = null;
       saveUsers(); applyUser(); if (admOn()) admRender();
-      cardToast(`NO${u.no} 등록 완료! 면접 키오스크로 이동해 주세요${p.released_no ? `<small>이전 NO${p.released_no}의 카드를 다시 씀</small>` : ''}`, 'ok', FLOW_HOME_MS);
+      cardToastEl.classList.remove('on');
+      if (p.released_no) cardToast(`카드를 다시 씀<small>이전 NO${p.released_no}와의 연결을 끊었어요</small>`, 'ok', 4000);   // 운영자용
       camHint.textContent = `NO${u.no} 등록 완료`;
       SFX.play('success');
       stage.dispatchEvent(new CustomEvent('participantregister', { detail: u }));
-      regHomeTimer = setTimeout(flowRegisterHome, FLOW_HOME_MS);
+      flowRegisterReady(u);
     } catch (e) {
       console.error('[register]', e);
       cardToast(flowErr(e), 'err', 0); SFX.play('fail');
     }
   }
+  // 등록 완료 → 촬영 패널이 접히고 면접 시작 안내가 펼쳐짐(면접진행안내 → 사진촬영안내와 같은 전환). 확인 또는 시간이 지나면 홈으로
+  let readyTick = 0;
+  function flowRegisterReady(u) {
+    const face = document.getElementById('readyFace'), shot = portraitPhoto || (hadCam ? capturedPhoto : null);
+    face.src = shot || '../assets/images/badge/human-me.png';
+    face.parentElement.classList.toggle('shot', !!shot);
+    document.getElementById('readyNo').textContent = `NO${u.no}`;
+    document.getElementById('readyWho').textContent = `${jobName(u.job)} 직무 지원자님`;
+    const countEl = document.getElementById('readyCount'), endAt = Date.now() + FLOW_HOME_MS;
+    countEl.textContent = Math.round(FLOW_HOME_MS / 1000);
+    clearInterval(readyTick); clearTimeout(regHomeTimer);
+    closeDlg(photo, () => {
+      photo.classList.remove('cam', 'shot', 'nocam', 'counting', 'flash');
+      if (curUser() !== u) return;   // 그 사이 처음 화면으로 돌아간 경우
+      openDlg(readyDlg);
+      setTimeout(() => { if (isOpen(readyDlg)) document.getElementById('readyOk').focus({ preventScroll: true }); }, 1700);
+      readyTick = setInterval(() => { countEl.textContent = Math.max(0, Math.ceil((endAt - Date.now()) / 1000)); }, 250);
+      regHomeTimer = setTimeout(flowRegisterHome, endAt - Date.now());
+    });
+  }
+  document.getElementById('readyOk').addEventListener('click', () => flowRegisterHome());
   function flowRegisterHome() {   // 운영자가 관리자설정에서 이름을 입력하는 중이면 닫을 때까지 기다림
     if (admOn()) { regHomeTimer = setTimeout(flowRegisterHome, 1000); return; }
-    resetFlow(); stage.dataset.view = 'home'; jobsEl.setAttribute('aria-hidden', 'true'); playLogoIntro();
+    clearInterval(readyTick); clearTimeout(regHomeTimer);
+    const home =() => { resetFlow(); stage.dataset.view = 'home'; jobsEl.setAttribute('aria-hidden', 'true'); playLogoIntro(); };
+    if (isOpen(readyDlg)) closeDlg(readyDlg, home); else home();
   }
 
   // ───── 면접 키오스크 ─────
@@ -4898,7 +4998,7 @@
   const firstOpenSection = u => { const i = SECTIONS.findIndex(s => !u.progress?.[s.key]?.finished_at); return i < 0 ? SECTIONS.length : i; };
   const gateToast = () => cardToast(`SECTION ${SECTIONS[curSec].no} ${SECTIONS[curSec].name} · 카드를 리더기에 대 주세요`, 'ok', 0);
   function flowKioskHint() { gateToast(); SFX.play('fail'); }
-  // 카드 대기: SECTION 01 안내, 체험자 없음
+  // 카드 대기(키오스크 첫 화면): SECTION 01 안내 위에 NFC 카드 태그 화면(Figma 'SECTION 03 /Personality' NFC 프레임), 체험자 없음
   function flowKioskGate() {
     resetFlow();
     curId = null; saveUsers(); applyUser();
@@ -4909,7 +5009,8 @@
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     document.querySelector('#section .sec-say').textContent = '준비되셨다면 카드를 리더기에 대 주세요!';
     delete stage.dataset.person;
-    gateToast();
+    cardToastEl.classList.remove('on');   // 앞사람 때 남은 안내 토스트
+    openNfc();
   }
   // 이전 응답으로 answers·꼬리 질문 되살림(이어 하기·결과 다시 보기·최종 전시의 다른 키오스크)
   function flowRestoreAnswers(u) {
@@ -4926,10 +5027,10 @@
     if (last >= 0 && pick != null) qSeq.values = [...QUESTIONS.values.slice(0, last + 1), QUESTIONS.values[last].next[pick]];
   }
   // 체험자를 화면에 올림: 직무·사진 배지 + idx 섹션 안내
-  async function flowKioskShow(u, idx) {
+  async function flowKioskShow(u, idx, keepNfc) {
     let photoData = null;
     if ((u.mediaKinds || []).includes('photo')) { try { photoData = (await PS.media(u.id, 'photo'))?.data || null; } catch (e) { console.warn('[kiosk] 사진을 불러오지 못함', e); } }
-    resetFlow();
+    resetFlow(keepNfc);
     capturedPhoto = photoData; hadCam = !!photoData; portraitPhoto = await portraitFrom(photoData);
     curId = u.id; saveUsers(); applyUser();
     flowRestoreAnswers(u);
@@ -4939,11 +5040,11 @@
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     if (idx > 0 && idx < SECTIONS.length) goSection(idx); else replaySectionIn();
   }
-  function flowKioskBegin(u) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제
+  function flowKioskBegin(u, quiet) {   // 카드 확인 → 섹션 시작 기록 → 질문·과제. quiet = 카드 태그 화면에서 이미 확인을 보여 줌
     const key = SECTIONS[curSec].key;
     u.progress = { ...u.progress, [key]: { ...u.progress?.[key], started_at: u.progress?.[key]?.started_at || new Date().toISOString() } };
     PS.section(u.id, key, 'start').catch(e => console.warn('[kiosk] 섹션 시작 기록 실패', e));
-    cardToast(`NO${u.no} 확인! ${SECTIONS[curSec].name} 영역을 시작합니다`, 'ok', 2400); SFX.play('success');
+    if (!quiet) { cardToast(`NO${u.no} 확인! ${SECTIONS[curSec].name} 영역을 시작합니다`, 'ok', 2400); SFX.play('success'); }
     setTimeout(() => { if (flowPerson() === u && !stage.dataset.q && !stage.dataset.dt) beginSection(); }, 900);
   }
   async function flowKioskTag(uid) {
@@ -4957,25 +5058,38 @@
       cardToast(`다른 분의 카드예요. NO${cur.no}님의 면접이 진행 중이에요`, 'err'); SFX.play('fail'); return;   // 면접 중 다른 카드
     }
     // 처음 대는 카드(또는 앞사람이 결과까지 본 뒤 다음 사람)
-    cardToast('카드를 확인하는 중…', 'ok', 0);
+    // 첫 화면의 NFC 카드 태그 화면이 열려 있으면 확인 중·실패·확인을 그 화면 안에서 보여 줌
+    const gate = nfcOn();
+    if (gate) nfcSet('busy', '카드를 확인하고 있어요'); else cardToast('카드를 확인하는 중…', 'ok', 0);
     let p;
     try { p = await PS.lookup(uid); }
     catch (e) {
       (e.code === 'P0002' ? console.warn : console.error)('[kiosk]', e.message);
-      cardToast(e.code === 'P0002' ? '등록되지 않은 카드예요. 입구에서 사진 촬영과 카드 등록을 먼저 해 주세요' : flowErr(e), 'err', 4000); SFX.play('fail');
+      const msg = e.code === 'P0002' ? '등록되지 않은 카드예요. 입구에서 사진 촬영과 카드 등록을 먼저 해 주세요' : flowErr(e);
+      SFX.play('fail');
+      if (gate) return nfcFail(msg);
+      cardToast(msg, 'err', 4000);
       setTimeout(() => { if (!flowPerson()) gateToast(); }, 4000);
       return;
     }
     const u = flowUser(p); u.mediaKinds = (p.media || []).filter(m => m.has_data || m.storage_path).map(m => m.kind);
-    if (p.finished) {   // 다 끝낸 카드: 결과만
-      await flowKioskShow(u, 0);
-      cardToast(`NO${u.no}님은 면접을 마쳤어요. 결과를 다시 보여 드릴게요`, 'ok', 3000); SFX.play('success');
+    const idx = p.finished ? 0 : firstOpenSection(u);   // 다 끝낸 카드는 결과만
+    await flowKioskShow(u, idx, gate);   // 태그 화면 뒤에서 배지·섹션 안내를 미리 준비
+    if (gate) {   // 확인 표시를 잠깐 보여 준 뒤 태그 화면을 닫고 바로 이어 감
+      const rest = 900 - (performance.now() - nfcBusyAt);   // 링이 도는 모습을 잠깐은 보여 줌
+      if (rest > 0) await wait(rest);
+      nfcSet('ok', p.finished ? `NO${u.no} 지원자님은 면접을 마쳤어요. 결과를 보여 드릴게요` : `NO${u.no} 지원자님, ${SECTIONS[curSec].name} 영역을 시작합니다`, '확인되었습니다');
+      SFX.play('success');
+      await wait(1600);
+      if (flowPerson() !== u) return;
+      await new Promise(r => closeNfc(r));
+    }
+    if (p.finished) {
+      if (!gate) { cardToast(`NO${u.no}님은 면접을 마쳤어요. 결과를 다시 보여 드릴게요`, 'ok', 3000); SFX.play('success'); }
       replayingResult = true; showEnd(); replayingResult = false;
       return;
     }
-    const idx = firstOpenSection(u);
-    await flowKioskShow(u, idx);
-    flowKioskBegin(u);
+    flowKioskBegin(u, gate);
   }
   // 섹션 끝·면접 완료 기록
   stage.addEventListener('sectionend', e => {
@@ -5156,9 +5270,9 @@
     else if (view() === 'jobs' && dy > 0) goHome();
   }, { passive: true });
   addEventListener('keydown', e => {
-    if (nfcOn()) { if (e.key === 'Escape') closeNfc(); return; }
+    if (nfcOn()) { if (e.key === 'Escape' && MODE !== 'kiosk') closeNfc(); return; }   // 키오스크의 첫 화면은 닫지 않음
     if (stage.dataset.section === 'on' && !guideOn()) return;
-    if (guideOn()) { if (e.key === 'Escape') { if (isOpen(photo)) closePhoto(); else closeGuide(); } return; }
+    if (guideOn()) { if (e.key === 'Escape') { if (isOpen(readyDlg)) flowRegisterHome(); else if (isOpen(photo)) closePhoto(); else closeGuide(); } return; }
     if (choosing) { if (/^[1-9]$/.test(e.key)) { SFX.play('select'); pickAnswer(+e.key - 1); } return; }   // 숫자키로도 답변 선택, 엔터는 포커스된 버튼에
     if (dialogOn() && ['Enter', ' ', 'ArrowDown', 'PageDown', 'ArrowRight'].includes(e.key)) { e.preventDefault(); advanceDialog(); return; }
     if (['ArrowDown', 'PageDown', ' '].includes(e.key) && view() === 'home') { e.preventDefault(); goJobs(); }
