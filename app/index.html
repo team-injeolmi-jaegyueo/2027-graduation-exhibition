@@ -3448,7 +3448,8 @@
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 100);
     // 로봇화 높이(line: 월드 y, 발끝 0 · 머리 끝 1)와 셰이더 공용 값. 사람·로봇 두 벌이 같은 규칙으로 패널 단위로 나눠 그린다(fig3dSplit)
     //   space: 모델과 함께 도는 좌표(왕복 회전을 되돌림) · time: 이음새 빛 흐름 · glow: 경계 발광 세기(스캔 중 1, 멈추면 약하게)
-    const cut = { line: { value: 0 }, space: { value: new THREE.Matrix4() }, time: { value: 0 }, glow: { value: 0 }, flash: { value: 0 } };
+    const cut = { line: { value: 0 }, space: { value: new THREE.Matrix4() }, time: { value: 0 }, glow: { value: 0 }, flash: { value: 0 }, mode: { value: 0 }, scan: { value: 9 }, grow: { value: 0 }, final: 100,
+    rank: { value: Object.assign(new THREE.Data3DTexture(new Float32Array([2]), 1, 1, 1), { format: THREE.RedFormat, type: THREE.FloatType, needsUpdate: true }) }, rankO: { value: new THREE.Vector3() } };
     // 스캔 선: 자르는 높이에 놓인 수평 빛 고리(가장자리가 밝고 안은 옅게). 모델 앞은 가리고 뒤는 가려짐
     const tex = document.createElement('canvas'); tex.width = tex.height = 256;
     const tx = tex.getContext('2d'), grad = tx.createRadialGradient(128, 128, 0, 128, 128, 128);
@@ -3473,16 +3474,19 @@
     return fig3dGfx;
   }
 
-  /* ───────── 변신: 로봇 에셋 부품을 체험자 머리에 붙이기 (#93) ─────────
+  /* ───────── 변신: 체험자 몸에 팀 로봇 에셋 부품을 장착 (#93) ─────────
      Tripo 모델은 뼈대 없는 통짜 메시라, 높이별 가로 폭으로 목(머리 아래 가장 좁은 곳)을 찾아 머리 범위를 구한다.
-     로봇 머리(Head) 범위 안에서 부품이 있던 자리를 같은 비율로 체험자 머리 범위에 옮기고, 크기는 머리 폭 비율로 맞춘다.
-     min: 이 로봇화 % 이상이면 붙음(임시값) */
+     부품은 체험자 모델 표면에 맞춰 붙인다: 발바닥은 발 크기에, 골반 링은 다리가 갈라지는 높이의 다리에, 어깨는 팔 바깥면에,
+     헤드폰은 머리 옆면에, 머리띠는 머리 윤곽을 따라, 고글은 찾은 눈 위에(로봇 얼굴처럼 검은 화면 + 빛나는 로봇 눈), 안테나는 정수리에.
+     각 부품은 스캔이 그 높이를 지났을 때만 붙는다(로봇이 된 곳에만 로봇 부품). 색은 로봇 에셋 그대로. */
   const FIG3D_PARTS = [
-    { min: 1,  groups: [['Ear_L', 'EarCap_L', 'EarRing_L'], ['Ear_R', 'EarCap_R', 'EarRing_R']] },   // 헤드폰형 귀
-    { min: 35, groups: [['Antenna', 'AntennaBall']] },
-    { min: 70, groups: [['Visor', 'VisorRim']] },
+    { at: 'feet',     groups: [['Sole_L'], ['Sole_R']] },
+    { at: 'hips',     groups: [['Hip_L'], ['Hip_R']] },
+    { at: 'shoulder', groups: [['Shoulder_L', 'ShoulderDisc_L', 'ShoulderRing_L'], ['Shoulder_R', 'ShoulderDisc_R', 'ShoulderRing_R']] },
+    { at: 'ears',     groups: [['Ear_L', 'EarCap_L', 'EarRing_L'], ['Ear_R', 'EarCap_R', 'EarRing_R'], 'band'] },   // 헤드폰 + 머리띠
+    { at: 'eyes',     groups: [['Visor', 'VisorRim'], ['Eye_L'], ['Eye_R']] },   // 고글 + 로봇 눈
+    { at: 'top',      groups: [['Antenna', 'AntennaBall']] },   // 정수리까지 다 로봇일 때
   ];
-  const FIG3D_HUE = 222;   // 로봇 부품 색(실무 과제 로봇과 같은 재질 톤)
 
   // 체험자 머리 범위(spin 좌표, 앞 = +Z)
   function fig3dHead(spin) {
@@ -3513,38 +3517,284 @@
     return box;
   }
 
-  // 로봇 에셋에서 부품을 떼어 체험자 머리에 맞춘 묶음들 → [{ min, items: [{ pivot, s }] }]
-  function fig3dParts(robot, head, spin) {
+  // 눈 찾기: 머리만 정면(+Z)에서 작게 그려, 위아래로 피부가 있는 어두운 점(눈)을 모음.
+  // 앞머리는 위가 머리카락이라 빠짐 → { x0, x1, y0, y1, z }(spin 좌표, z 는 눈 높이 얼굴 앞면) 또는 null
+  function fig3dEyes(model, head) {
+    const { THREE, renderer } = fig3dGfx;
+    const sx = head.max.x - head.min.x, sy = head.max.y - head.min.y;
+    if (!(sx > 0 && sy > 0)) return null;
+    const W = 160, H = Math.max(16, Math.round(W * sy / sx));
+    const sc = new THREE.Scene(), mats = [], meshes = [];
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      const mat = new THREE.MeshBasicMaterial({ map: o.material.map || null, color: o.material.color || 0xffffff }); mats.push(mat);
+      const c = new THREE.Mesh(o.geometry, mat); c.matrixAutoUpdate = false; c.matrix.copy(o.matrixWorld); sc.add(c); meshes.push(o);
+    });
+    const cam = new THREE.OrthographicCamera(head.min.x, head.max.x, head.max.y, head.min.y, .01, 10);
+    cam.position.set(0, 0, head.max.z + 1); cam.updateMatrixWorld();
+    const rt = new THREE.WebGLRenderTarget(W, H), px = new Uint8Array(W * H * 4);
+    const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+    renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(sc, cam);
+    renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+    renderer.setRenderTarget(null); renderer.setClearColor(cc, ca); rt.dispose(); mats.forEach(m => m.dispose());
+    const at = (x, y) => (y * W + x) * 4;   // y=0 이 아래
+    const skin = (x, y) => { const i = at(x, y); return px[i + 3] > 200 && px[i] > 90 && px[i] > px[i + 1] * 1.3; };
+    const dark = (x, y) => { const i = at(x, y); return px[i + 3] > 200 && Math.max(px[i], px[i + 1], px[i + 2]) < 22; };
+    const up = Math.round(H * .2), dn = Math.round(H * .16), pts = [];
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      if (!dark(x, y)) continue;
+      let a = false, b = false;
+      for (let k = 1; k <= up && !a; k++) { if (y + k >= H) break; if (skin(x, y + k)) a = true; else if (!dark(x, y + k)) break; }
+      for (let k = 1; k <= dn && !b; k++) { if (y - k < 0) break; if (skin(x, y - k)) b = true; else if (!dark(x, y - k)) break; }
+      if (a && b) pts.push(x, y);
+    }
+    if (pts.length < 2 * 12) return null;
+    const ys = pts.filter((_, i) => i % 2).sort((p, q) => p - q), my = ys[ys.length >> 1], band = H * .15;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      if (Math.abs(pts[i + 1] - my) > band) continue;
+      x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+    }
+    if (x1 - x0 < W * .12) return null;   // 눈 하나만 찾았거나 엉뚱한 점
+    const X = p => head.min.x + (p + .5) / W * sx, Y = p => head.min.y + (p + .5) / H * sy;
+    const e = { x0: X(x0), x1: X(x1), y0: Y(y0), y1: Y(y1), z: head.max.z };
+    // 왼눈·오른눈 가운데(가운데 x 로 나눠 각자 범위의 가운데)
+    const mid = (x0 + x1) / 2, side = [[W, 0, H, 0], [W, 0, H, 0]];
+    for (let i = 0; i < pts.length; i += 2) {
+      if (Math.abs(pts[i + 1] - my) > band) continue;
+      const b = side[pts[i] < mid ? 0 : 1];
+      b[0] = Math.min(b[0], pts[i]); b[1] = Math.max(b[1], pts[i]); b[2] = Math.min(b[2], pts[i + 1]); b[3] = Math.max(b[3], pts[i + 1]);
+    }
+    e.eyes = side.map(b => b[1] >= b[0] ? { x: X((b[0] + b[1]) / 2), y: Y((b[2] + b[3]) / 2) } : null);
+    // 얼굴 앞면 깊이: 두 눈과 미간에서 정면으로 쏴서 가장 앞
+    const ray = new THREE.Raycaster(), cy = (e.y0 + e.y1) / 2; let z = -Infinity;
+    for (const x of [e.x0 + (e.x1 - e.x0) * .2, (e.x0 + e.x1) / 2, e.x1 - (e.x1 - e.x0) * .2]) {
+      ray.set(new THREE.Vector3(x, cy, head.max.z + 1), new THREE.Vector3(0, 0, -1));
+      const hit = ray.intersectObjects(meshes, false)[0]; if (hit) z = Math.max(z, hit.point.z);
+    }
+    if (isFinite(z)) e.z = z;
+    return e;
+  }
+
+  // 퍼짐 모드의 로봇화 순서: 판(셰이더 rsPanel 과 같은 보로노이 칸)마다 중심점에서 부드러운 3D 노이즈 값을 구해 겉넓이 기준 순위(0~1)를 매김.
+  // 노이즈라서 이웃한 판끼리 덩어리로 몸 여러 곳에 퍼지고, 넓이 기준이라 20%면 겉면의 20%가 로봇.
+  // 셰이더는 판 칸 번호로 3D 텍스처(→ { tex, o })에서 순위를 읽어 판 경계에서 정확히 끊김. 정점 rsN 에도 넣음(부품 자리 판정용)
+  const FIG3D_SPREAD_FREQ = 5.5;
+  function fig3dSpreadOrder(model) {
+    const { THREE } = fig3dGfx, v = new THREE.Vector3(), F = FIG3D_SPREAD_FREQ, S = .12;   // S = 셰이더 RS_VS
+    const IH = h => { h ^= h >>> 16; h = Math.imul(h, 0x7feb352d); h ^= h >>> 15; h = Math.imul(h, 0x846ca68b); h ^= h >>> 16; return h >>> 0; };
+    const J = (x, y, z) => {   // 셰이더 rsJit 와 같은 판 중심(칸 안 위치)
+      const h = IH(Math.imul(x + 4096, 73856093) ^ Math.imul(y + 4096, 19349663) ^ Math.imul(z + 4096, 83492791)), h2 = IH(h), h3 = IH(h2);
+      return [(h & 65535) / 65535 * .8 + .1, (h2 & 65535) / 65535 * .8 + .1, (h3 & 65535) / 65535 * .8 + .1];
+    };
+    // 칸마다 이웃 27칸의 판 중심점(칸 단위)을 한 번만 계산
+    const near = new Map(), nearOf = (nx, ny, nz) => {
+      const key = ((nx + 512) * 1024 + ny + 512) * 1024 + nz + 512; let a = near.get(key);
+      if (!a) { a = new Float64Array(81); let k = 0; for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const o = J(nx + dx, ny + dy, nz + dz); a[k++] = nx + dx + o[0]; a[k++] = ny + dy + o[1]; a[k++] = nz + dz + o[2]; } near.set(key, a); }
+      return a;
+    };
+    const face = new THREE.Matrix4().makeRotationY(FIG3D.face);   // 셰이더의 vRsP 는 face 회전이 들어간 좌표
+    const h = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
+    const vn = (x, y, z) => {
+      const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), xf = x - xi, yf = y - yi, zf = z - zi;
+      const u = xf * xf * (3 - 2 * xf), w = yf * yf * (3 - 2 * yf), q = zf * zf * (3 - 2 * zf), L = (a, b, k) => a + (b - a) * k;
+      return L(L(L(h(xi, yi, zi), h(xi + 1, yi, zi), u), L(h(xi, yi + 1, zi), h(xi + 1, yi + 1, zi), u), w),
+               L(L(h(xi, yi, zi + 1), h(xi + 1, yi, zi + 1), u), L(h(xi, yi + 1, zi + 1), h(xi + 1, yi + 1, zi + 1), u), w), q);
+    };
+    model.updateMatrixWorld(true);
+    const geos = []; model.traverse(o => { if (o.isMesh && !geos.some(g => g.geo === o.geometry)) geos.push({ geo: o.geometry, mw: o.matrixWorld }); });
+    let total = 0; geos.forEach(g => { g.off = total; total += g.geo.attributes.position.count; });
+    const wt = new Float32Array(total), cellOf = new Int32Array(total), cells = [], cellIdx = new Map();
+    // 목 높이: 키 .3~.8 사이에서 몸 단면이 가장 가는 곳. 이보다 위(머리)의 판은 몸 판이 다 채워진 뒤에야 로봇이 됨(얼굴은 선만)
+    const neckY = (() => {
+      const r = new Float32Array(50);
+      geos.forEach(({ geo, mw }) => { const a = geo.attributes.position; for (let i = 0; i < a.count; i += 3) { v.fromBufferAttribute(a, i).applyMatrix4(mw); const b = Math.floor((v.y - .3) / .01); if (b >= 0 && b < 50) r[b] = Math.max(r[b], Math.hypot(v.x, v.z)); } });
+      let best = 25; for (let b = 0; b < 50; b++) if (r[b] > 0 && r[b] < r[best]) best = b;
+      return .3 + (best + .5) * .01;
+    })();
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+    geos.forEach(({ geo, mw, off }) => {
+      const a = geo.attributes.position, W = new Float32Array(a.count * 3);
+      for (let i = 0; i < a.count; i++) {
+        v.fromBufferAttribute(a, i).applyMatrix4(mw); W.set([v.x, v.y, v.z], i * 3);
+        v.applyMatrix4(face);
+        const qx = v.x / S, qy = v.y / S, qz = v.z / S, nx = Math.floor(qx), ny = Math.floor(qy), nz = Math.floor(qz);
+        const nb = nearOf(nx, ny, nz);
+        let md = 9, kb = 0;
+        for (let k = 0; k < 81; k += 3) { const d = (nb[k] - qx) ** 2 + (nb[k + 1] - qy) ** 2 + (nb[k + 2] - qz) ** 2; if (d < md) { md = d; kb = k; } }
+        const kk = kb / 3, cx = nx + kk % 3 - 1, cy = ny + Math.floor(kk / 3) % 3 - 1, cz = nz + Math.floor(kk / 9) - 1;
+        const key = ((cx + 512) * 1024 + cy + 512) * 1024 + cz + 512;
+        let ci = cellIdx.get(key);
+        if (ci === undefined) {
+          const x = nb[kb] * S, y = nb[kb + 1] * S, z = nb[kb + 2] * S;
+          // 앞(+z, 관객 쪽)이 조금 먼저: 결과 화면은 주로 앞모습이라 20%여도 앞에서 로봇 판이 보이게
+          const val = vn(x * F + 3.1, y * F, z * F - 1.7) * .8 + vn(x * F * 2.3, y * F * 2.3 + 5.3, z * F * 2.3) * .2 - .06 * Math.max(-1, Math.min(1, z / .15)) + (y > neckY ? 10 : 0);
+          ci = cells.length; cells.push({ cx, cy, cz, val, area: 0, rank: 0 }); cellIdx.set(key, ci);
+        }
+        cellOf[off + i] = ci;
+      }
+      // 정점 몫의 넓이 = 붙은 삼각형 넓이의 1/3씩
+      const idx = geo.index, nTri = (idx ? idx.count : a.count) / 3;
+      for (let t = 0; t < nTri; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        A.fromArray(W, i0 * 3); B.fromArray(W, i1 * 3).sub(A); C.fromArray(W, i2 * 3).sub(A);
+        const ar = B.cross(C).length() / 6;
+        wt[off + i0] += ar; wt[off + i1] += ar; wt[off + i2] += ar;
+      }
+    });
+    let sum = 0; for (let i = 0; i < total; i++) { cells[cellOf[i]].area += wt[i]; sum += wt[i]; }
+    let acc = 0; [...cells].sort((a, b) => a.val - b.val).forEach(c => { c.rank = acc / sum; acc += c.area; });
+    const rank = new Float32Array(total); for (let i = 0; i < total; i++) rank[i] = cells[cellOf[i]].rank;
+    geos.forEach(({ geo, off }) => geo.setAttribute('rsN', new THREE.BufferAttribute(rank.slice(off, off + geo.attributes.position.count), 1)));
+    // 판 칸 번호 → 순위 3D 텍스처(바깥·빈 칸은 2 = 끝까지 사람)
+    const lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9];
+    cells.forEach(c => [c.cx, c.cy, c.cz].forEach((v, k) => { lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); }));
+    const nx = hi[0] - lo[0] + 1, ny = hi[1] - lo[1] + 1, nz = hi[2] - lo[2] + 1, data = new Float32Array(nx * ny * nz).fill(2);
+    cells.forEach(c => { data[((c.cz - lo[2]) * ny + c.cy - lo[1]) * nx + c.cx - lo[0]] = c.rank; });
+    const tex = new THREE.Data3DTexture(data, nx, ny, nz);
+    Object.assign(tex, { format: THREE.RedFormat, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, unpackAlignment: 1, needsUpdate: true });
+    return { tex, o: new THREE.Vector3(...lo) };
+  }
+
+  // 로봇 에셋에서 부품을 떼어 체험자 몸에 맞춘 묶음들(아래부터) → [{ min, items: [{ pivot, s, glow? }] }]
+  // min: 스캔이 이 %(부품 높이) 이상 올라오면 붙음, s: 다 나타났을 때 크기(Vector3), glow: 켜지며 깜빡일 빛 재질(로봇 눈)
+  function fig3dParts(robot, head, spin, eyes, model) {
     const { THREE } = fig3dGfx;
     const byName = n => robot.getObjectByName(n);
     const rHead = byName('Head'); if (!rHead) return [];
-    const R = new THREE.Box3().setFromObject(rHead), Rc = R.getCenter(new THREE.Vector3()), Rh = R.getSize(new THREE.Vector3()).multiplyScalar(.5);
+    const R = new THREE.Box3().setFromObject(rHead, true), Rc = R.getCenter(new THREE.Vector3()), Rh = R.getSize(new THREE.Vector3()).multiplyScalar(.5);
     const Uc = head.getCenter(new THREE.Vector3()), Uh = head.getSize(new THREE.Vector3()).multiplyScalar(.5);
     const s = Uh.x / Rh.x;
+    // 체험자 몸 표면 찾기(정면 기준 spin 좌표)
+    const body = []; model.traverse(o => { if (o.isMesh) body.push(o); });
+    // 몸 부품용: 로봇 전체 키 → 체험자 키(둘 다 1 로 맞춘 비율), 체험자 정점 표본
+    const RA = new THREE.Box3().setFromObject(robot, true), kA = 1 / RA.getSize(new THREE.Vector3()).y, ny = y => (y - RA.min.y) * kA;
+    const P = [], PN = []; { const v = new THREE.Vector3(); body.forEach(o => { const a = o.geometry.attributes.position, n = o.geometry.attributes.rsN, st = Math.max(1, Math.floor(a.count / 80000)); for (let i = 0; i < a.count; i += st) { v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld); P.push(v.x, v.y, v.z); PN.push(n ? n.getX(i) : 1); } }); }
+    // 퍼짐 모드용: 이 자리(가장 가까운 표면)의 로봇화 순서
+    const rankAt = q => { let best = 1, bd = Infinity; for (let i = 0, j = 0; i < P.length; i += 3, j++) { const d = (P[i] - q.x) ** 2 + (P[i + 1] - q.y) ** 2 + (P[i + 2] - q.z) ** 2; if (d < bd) { bd = d; best = PN[j]; } } return best; };
+    const slab = (y0, y1, side) => { const b = new THREE.Box3(), v = new THREE.Vector3(); for (let i = 0; i < P.length; i += 3) { if (P[i + 1] < y0 || P[i + 1] > y1 || (side && Math.sign(P[i]) !== side)) continue; b.expandByPoint(v.set(P[i], P[i + 1], P[i + 2])); } return b; };
+    // 다리가 갈라지는 높이: 아래에서 올라가며 가운데(x≈0)가 비어 있는 가장 높은 곳
+    let crotch = .2;
+    for (let y = .04; y < .5; y += .01) {
+      let mid = false, l = false, r = false;
+      for (let i = 0; i < P.length && !mid; i += 3) { if (Math.abs(P[i + 1] - y) > .005) continue; const x = P[i]; if (Math.abs(x) < .012) mid = true; else if (x > 0) l = true; else r = true; }
+      if (!mid && l && r) crotch = y; else if (mid && y > crotch + .03) break;
+    }
+    const gate = {};   // 부품마다 스캔이 지나야 하는 높이
+    const ray = new THREE.Raycaster();
+    const hit = (o, d) => { ray.set(o, d); return ray.intersectObjects(body, false)[0]?.point || null; };
     const paint = src => {
-      const mat = src.clone(), tone = Object.keys(DT_TONES).find(k => mat.name.startsWith(k));
-      if (tone) { const [sat, light] = DT_TONES[tone]; mat.color.setHSL(FIG3D_HUE / 360, sat, light, THREE.SRGBColorSpace); }
-      // 바이저 유리: 얼굴(본모습)이 비쳐 보이게 옅은 푸른 반투명
-      if (mat.name.startsWith('WEB_VisorGlass')) Object.assign(mat, { transparent: true, opacity: .42, depthWrite: false }), mat.color.setHex(0x2a56c6);
+      const mat = src.clone();
+      // 고글 유리: 로봇 얼굴처럼 반들한 검은 화면(사람 눈은 가려지고 그 위에 로봇 눈이 켜짐)
+      if (mat.name.startsWith('WEB_VisorGlass')) Object.assign(mat, { transparent: false, opacity: 1, roughness: .1, metalness: .2 });
       return mat;
     };
-    return FIG3D_PARTS.map(step => ({ min: step.min, items: step.groups.map(names => {
-      const meshes = names.map(byName).filter(o => o && o.isMesh);
-      if (!meshes.length) return null;
-      const gb = new THREE.Box3(); meshes.forEach(o => gb.expandByObject(o));
-      const c = gb.getCenter(new THREE.Vector3());
-      const u = c.clone().sub(Rc).divide(Rh);                 // 로봇 머리 안에서의 자리(-1~1)
-      const pivot = new THREE.Group(), inner = new THREE.Group();
-      pivot.position.copy(Uc).add(u.multiply(Uh)); pivot.visible = false;
+    const groupBox = meshes => { const b = new THREE.Box3(); meshes.forEach(o => b.expandByObject(o, true)); return b; };   // 정점 기준(뼈에 붙은 부품은 대략 범위가 훨씬 큼)
+    const make = (meshes, at, sv) => {
+      const gb = groupBox(meshes), c = gb.getCenter(new THREE.Vector3());
+      const pivot = new THREE.Group(), inner = new THREE.Group(), glow = [];
+      pivot.position.copy(at); pivot.visible = false;
       inner.position.copy(c).negate(); pivot.add(inner);      // pivot 이 부품 가운데라 그 자리에서 커지며 나타남
       meshes.forEach(src => {
         const o = new THREE.Mesh(src.geometry, paint(src.material));
         src.matrixWorld.decompose(o.position, o.quaternion, o.scale);
         o.userData.rsPart = true; inner.add(o);
+        if (o.material.name.startsWith('WEB_FaceGlow')) glow.push(o.material);
       });
       spin.add(pivot);
-      return { pivot, s };
-    }).filter(Boolean) }));
+      return { pivot, s: sv, glow, rank: rankAt(at) };
+    };
+    // 로봇 머리 안 자리(-1~1)를 체험자 머리 범위로 옮긴 곳(맞출 표면을 못 찾을 때)
+    const mapped = c => c.clone().sub(Rc).divide(Rh).multiply(Uh).add(Uc);
+    const eyeY = eyes ? (eyes.y0 + eyes.y1) / 2 : Uc.y - Uh.y * .1;
+    const earY = eyeY - (eyes ? (eyes.y1 - eyes.y0) * .25 : 0), earZ = Uc.z - Uh.z * .12;
+    const cups = {};
+    let visor = null;
+
+    const build = names => {
+      if (names === 'band') {
+        // 머리띠: 두 헤드폰 위끝을 잇고, 그 사이는 귀 높이 단면에서 머리 윤곽을 따라 살짝 띄움
+        const L = cups[1], Rr = cups[-1]; if (!L || !Rr) return null;
+        const o = new THREE.Vector3(Uc.x, earY, earZ), pts = [L.top];
+        for (let i = 1; i < 18; i++) {
+          const a = i / 18 * Math.PI, d = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+          const p = hit(o.clone().addScaledVector(d, 3), d.clone().negate());
+          if (p && p.y > L.top.y + .01) pts.push(p.addScaledVector(d, .014));
+        }
+        pts.push(Rr.top);
+        if (pts.length < 5) return null;
+        const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, .016 * s / .68, 10);
+        const src = byName('EarCap_L'); if (!src) return null;
+        const mesh = new THREE.Mesh(geo, paint(src.material));
+        mesh.userData.rsPart = true; mesh.userData.rsOwnGeo = true;
+        const pivot = new THREE.Group(), inner = new THREE.Group();
+        pivot.position.copy(o); pivot.visible = false; inner.position.copy(o).negate(); inner.add(mesh); pivot.add(inner);
+        spin.add(pivot);
+        return { pivot, s: new THREE.Vector3(1, 1, 1), glow: [], rank: Math.max(L.rank, Rr.rank) };   // 두 귀가 다 로봇일 때
+      }
+      const meshes = names.map(byName).filter(o => o && o.isMesh);
+      if (!meshes.length) return null;
+      const gb = groupBox(meshes), c = gb.getCenter(new THREE.Vector3()), gs = gb.getSize(new THREE.Vector3());
+      const at = mapped(c), side = /_L$/.test(names[0]) ? 1 : -1;
+      let sv = new THREE.Vector3().setScalar(s);
+      if (names[0].startsWith('Sole_')) {
+        // 발바닥: 체험자 발(맨 아래 4.5%) 크기에 맞춰 발 밑에
+        const fb = slab(0, .045, side); if (fb.isEmpty()) return null;
+        const fc = fb.getCenter(new THREE.Vector3()), fs = fb.getSize(new THREE.Vector3());
+        const sx = fs.x * 1.12 / gs.x, sz = fs.z * 1.1 / gs.z;
+        sv.set(sx, (sx + sz) / 2 * .9, sz);
+        at.set(fc.x, (c.y - gb.min.y) * sv.y - .006, fc.z);
+        gate.feet = Math.max(gate.feet || 0, gs.y * sv.y);
+      } else if (names[0].startsWith('Hip_')) {
+        // 골반 링: 다리가 갈라지는 높이 바로 아래, 그 높이의 다리 단면을 감쌈
+        const y = crotch - .02, lb = slab(y - .02, y + .02, side); if (lb.isEmpty()) return null;
+        const lc = lb.getCenter(new THREE.Vector3()), ls = lb.getSize(new THREE.Vector3());
+        sv.set(ls.x * 1.06 / gs.x, kA * .42, ls.z * 1.06 / gs.z);   // 얇은 띠로(두꺼우면 무릎 보호대처럼 보임)
+        at.set(lc.x, y, lc.z);
+        gate.hips = y + .02;
+      } else if (names[0].startsWith('Shoulder_')) {
+        // 어깨: 로봇 어깨 높이(체험자 키 비율)에서 팔 바깥면을 찾아 반쯤 묻음
+        const y = ny(c.y) + .03, k = kA * .85, outer = side > 0 ? gb.max.x - c.x : c.x - gb.min.x;
+        const p = hit(new THREE.Vector3(side * 3, y, 0), new THREE.Vector3(-side, 0, 0)); if (!p) return null;
+        sv.setScalar(k);
+        at.set(p.x - side * outer * k * .55, y, p.z);
+        gate.shoulder = y + .02;
+      } else if (names[0] === 'Ear_L' || names[0] === 'Ear_R') {
+        // 헤드폰: 귀 높이에서 옆으로 쏴 머리 옆면을 찾고, 안쪽 면을 거기 살짝 묻음
+        const side = names[0] === 'Ear_L' ? 1 : -1, k = s * .92; sv.setScalar(k);
+        const p = hit(new THREE.Vector3(side * 3, earY, earZ), new THREE.Vector3(-side, 0, 0));
+        const surf = p ? p.x : Uc.x + side * Uh.x, inside = side > 0 ? c.x - gb.min.x : gb.max.x - c.x;
+        at.set(surf + side * (inside * k - .012), earY, earZ);
+        cups[side] = { top: new THREE.Vector3(at.x - side * inside * k * .35, at.y + gs.y * k * .36, at.z), rank: rankAt(at) };
+        gate.ears = earY;
+      } else if (names[0] === 'Antenna') {
+        // 안테나: 그 자리에서 아래로 쏴 정수리(머리카락 위)를 찾아 밑동을 꽂음
+        const p = hit(new THREE.Vector3(at.x, Uc.y + 3, at.z), new THREE.Vector3(0, -1, 0));
+        if (p) at.y = p.y + (c.y - gb.min.y) * s - .02;
+      } else if (names[0] === 'Visor' && eyes) {
+        // 고글: 두 눈을 넉넉히 덮는 폭·높이로, 눈 높이 얼굴 바로 앞에
+        const w = Math.min((eyes.x1 - eyes.x0) * 1.5, Uh.x * 2 * .88), h = Math.max(w * .46, (eyes.y1 - eyes.y0) * 1.45);
+        sv = new THREE.Vector3(w / gs.x, h / gs.y, w / gs.x);
+        at.set((eyes.x0 + eyes.x1) / 2, eyeY - h * .05, eyes.z + .022 - (gb.max.z - c.z) * sv.z);
+        visor = { at, sv, c, h, rank: rankAt(at) };
+        gate.eyes = eyeY;
+      } else if ((names[0] === 'Eye_L' || names[0] === 'Eye_R') && eyes && visor) {
+        // 로봇 눈: 체험자 눈 자리마다 고글 앞면에(고글보다 살짝 앞)
+        const e = eyes.eyes?.[names[0] === 'Eye_L' ? 1 : 0], k = visor.h * .42 / gs.y;
+        sv.setScalar(k);
+        at.set(e ? e.x : visor.at.x + (c.x - visor.c.x) * visor.sv.x, e ? e.y : visor.at.y, visor.at.z + (c.z - visor.c.z) * visor.sv.z + .004);
+      }
+      const it = make(meshes, at, sv);
+      if (visor && /^(Visor|Eye_)/.test(names[0])) it.rank = visor.rank;   // 고글과 로봇 눈은 같이
+      return it;
+    };
+    gate.eyes ??= eyeY; gate.ears ??= earY; gate.top = .97;
+    return FIG3D_PARTS.map(step => {
+      const items = step.groups.map(build).filter(Boolean);
+      // 헤드폰은 한쪽만 붙으면 어색해서 양쪽 귀와 머리띠를 한 번에(퍼짐 모드)
+      if (step.at === 'ears') { const r = Math.max(...items.map(it => it.rank)); items.forEach(it => { it.rank = r; }); }
+      return { at: step.at, min: Math.round((gate[step.at] ?? 1) * 100), items };
+    });
   }
 
   // 매 프레임 실행할 효과(t: 시작부터 지난 초). false 를 돌려주면 끝
@@ -3579,19 +3829,27 @@
   // 스캔이 멈춘 뒤: 몸 전체가 번쩍 → 로봇화 %에 맞는 부품이 차례로 튀어나와 붙음
   async function fig3dTransform(pct, ok) {
     const g = fig3dGfx, m = fig3dModel;
-    const steps = (m?.parts || []).filter(st => pct >= st.min && st.items.length);
+    // 높이 모드: 부품 높이까지 스캔이 왔을 때. 퍼짐 모드: 부품 자리가 로봇 판일 때(헤드폰·고글처럼 큰 머리 장비는 빼고)
+    const spread = g?.cut.final < FIG3D_SPREAD;
+    const steps = (m?.parts || []).map(st => ({ ...st, items: st.items.filter(it => spread ? FIG3D_SPREAD_PART(st) && it.rank * 100 < pct : pct >= st.min) })).filter(st => st.items.length);
     if (!g || !steps.length) return;
     const back = t => { const c1 = 1.70158, c3 = c1 + 1, x = t - 1; return 1 + c3 * x * x * x + c1 * x * x; };   // 살짝 넘쳤다 돌아옴
     SFX.play('reveal');
     fig3dFx(t => { g.cut.flash.value = t < .12 ? t / .12 : Math.max(0, 1 - (t - .12) / .5); return t < .62; });
-    fig3dSparkle(m.spin, m.headC, m.headR * 1.2, 70);
+    fig3dSparkle(m.spin, new g.THREE.Vector3(0, spread ? .5 : pct / 200, 0), spread ? .45 : Math.max(.22, pct / 200), 70);   // 로봇이 된 부분 가운데에서
     await wait(420); if (!ok()) return;
     for (const st of steps) {
       SFX.play('select');
-      st.items.forEach(({ pivot, s }) => {
+      st.items.forEach(({ pivot, s, glow }) => {
         pivot.visible = true; pivot.scale.setScalar(.001);
-        fig3dSparkle(m.spin, pivot.position, s * .25, 22);
-        fig3dFx(t => { const k = Math.min(1, t / .45); pivot.scale.setScalar(Math.max(.001, s * back(k))); return k < 1; });
+        // 로봇 눈: 고글이 붙은 뒤 잠깐 꺼져 있다가 깜빡이며 켜짐
+        if (glow?.length) fig3dFx(t => {
+          const on = t < .35 ? 0 : t < .8 ? (Math.sin(t * 60) > .2 ? 1 : .15) : 1;
+          glow.forEach(g => { g.emissiveIntensity = 4 * on; });
+          return t < .8;
+        });
+        fig3dSparkle(m.spin, pivot.position, s.x * .25, 22);
+        fig3dFx(t => { const k = Math.max(.001, back(Math.min(1, t / .45))); pivot.scale.copy(s).multiplyScalar(k); return t < .45; });
       });
       await wait(320); if (!ok()) return;
     }
@@ -3599,21 +3857,59 @@
   }
 
 
-  /* 사람 ↔ 로봇 나누기 (#92). 몸을 모델 좌표의 정육면체 칸(패널)으로 나누고, 칸마다 조금씩 다른 높이에서 통째로 로봇으로 뒤집힌다.
-     그래서 경계가 직선이 아니라 패널 모자이크가 되고, 막 뒤집힌 패널은 번쩍였다가 식는다.
-     사람·로봇 재질이 같은 칸·같은 문턱을 쓰므로 서로 빈틈 없이 맞물린다(clipping plane 대신 discard).
-     흔들림 폭은 발끝·머리 끝에서 0으로 줄어 0%는 전부 사람, 100%는 전부 로봇. */
+  /* 사람 ↔ 로봇 나누기 (#92). 스캔 높이 아래는 로봇, 위는 사람(clipping plane 대신 discard 로 같은 문턱을 나눠 씀).
+     경계 바로 아래에는 팀 로봇의 관절 링처럼 밝은 하늘색 띠가 둘러져 어디까지 로봇인지 보이고,
+     로봇 몸에는 모델 좌표의 정육면체 칸(패널) 이음선이 붙어 같이 돈다. 0%는 전부 사람, 100%는 전부 로봇(띠 없음). */
   const FIG3D_GLSL = `
     varying vec3 vRsP;
-    uniform float uRsLine, uRsTime, uRsGlow, uRsFlash;
-    const float RS_CELL = .08;                        // 패널 한 칸(키 1 기준)
+    varying float vRsN;
+    uniform float uRsLine, uRsTime, uRsGlow, uRsFlash, uRsMode, uRsScan, uRsGrow;
+    uniform highp sampler3D uRsRank;                  // 판 칸 번호 → 로봇화 순위(fig3dSpreadOrder)
+    uniform vec3 uRsRankO;
+    const float RS_CELL = .05;                        // 패널 한 칸(키 1 기준)
     float rsHash(vec3 c) { return fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-    // 이 조각의 패널이 로봇이 된 지 얼마나 됐는지(높이 단위). 0보다 크면 로봇, 작으면 아직 사람
-    float rsAge(out vec3 cell) {
+    // 사이보그 판(퍼짐 모드): 3D 보로노이로 나눈 불규칙한 다각형 판. 판 경계까지 거리(키 1 기준).
+    // 정수 해시라 JS(fig3dSpreadOrder)에서도 같은 판이 나옴
+    const float RS_VS = .12;
+    const float RS_LAG = .17;                         // 선이 먼저 그어지고, 판은 스캔 고리보다 이만큼 뒤에서 뒤집힘
+    uint rsIH(uint h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16; return h; }
+    vec3 rsJit(vec3 c) {
+      ivec3 i = ivec3(c) + 4096;
+      uint h = rsIH(uint(i.x) * 73856093u ^ uint(i.y) * 19349663u ^ uint(i.z) * 83492791u), h2 = rsIH(h), h3 = rsIH(h2);
+      return vec3(float(h & 65535u), float(h2 & 65535u), float(h3 & 65535u)) / 65535.0 * .8 + .1;
+    }
+    // rel = 판 중심점까지(칸 단위), hc = 판마다 정해진 0~1 값(소켓 자국 고르기), pr = 판의 로봇화 순위
+    // 부드러운 3D 값 노이즈(0~1): 선이 자라나는 순서
+    float rsVN(vec3 p) {
+      vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(mix(rsJit(i).x, rsJit(i + vec3(1, 0, 0)).x, f.x), mix(rsJit(i + vec3(0, 1, 0)).x, rsJit(i + vec3(1, 1, 0)).x, f.x), f.y),
+                 mix(mix(rsJit(i + vec3(0, 0, 1)).x, rsJit(i + vec3(1, 0, 1)).x, f.x), mix(rsJit(i + vec3(0, 1, 1)).x, rsJit(i + vec3(1, 1, 1)).x, f.x), f.y), f.z);
+    }
+    float rsPanel(out vec3 rel, out float hc, out float pr) {
+      vec3 q = vRsP / RS_VS, n = floor(q), f = q - n, mr = vec3(0.0), mg = vec3(0.0);
+      float md = 8.0;
+      for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec3 g = vec3(float(i), float(j), float(k)), r = g + rsJit(n + g) - f;
+        float d = dot(r, r); if (d < md) { md = d; mr = r; mg = g; }
+      }
+      md = 8.0;
+      for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec3 g = mg + vec3(float(i), float(j), float(k)), r = g + rsJit(n + g) - f;
+        if (dot(mr - r, mr - r) > 1e-5) md = min(md, dot(.5 * (mr + r), normalize(r - mr)));
+      }
+      rel = mr; hc = rsJit(n + mg + 31.0).x;
+      ivec3 ti = ivec3(n + mg - uRsRankO), ts = textureSize(uRsRank, 0);
+      pr = all(greaterThanEqual(ti, ivec3(0))) && all(lessThan(ti, ts)) ? texelFetch(uRsRank, ti, 0).r : 2.0;
+      return md * RS_VS;
+    }
+    // 이 조각이 로봇 쪽으로 얼마나 들어와 있는지. 0보다 크면 로봇, 작으면 아직 사람.
+    // 높이 모드(uRsMode 0): 스캔 높이 아래가 로봇. 퍼짐 모드(1): 판의 순위(pr, 겉넓이 기준 0~1)가 uRsLine 보다 작으면 로봇이되,
+    // 스캔 고리(uRsScan)가 지나가고 조금 뒤에 뒤집힘
+    float rsAge(out vec3 cell, float pr) {
       cell = floor(vRsP / RS_CELL);
       if (uRsLine >= .999) return 1.0;
-      float amp = min(.06, max(0.0, min(uRsLine, 1.0 - uRsLine)));
-      return uRsLine + (rsHash(cell) - .5) * 2.0 * amp - (cell.y + .5) * RS_CELL;
+      if (uRsMode < .5) return uRsLine - vRsP.y;
+      return vRsP.y > uRsScan - RS_LAG ? -1.0 : uRsLine - pr;
     }
     // 패널 이음선(화면에서 약 1.5px 굵기)
     float rsSeamLine() {
@@ -3624,40 +3920,89 @@
     const { cut } = fig3dGfx;
     m.clippingPlanes = null;
     m.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, { uRsLine: cut.line, uRsSpace: cut.space, uRsTime: cut.time, uRsGlow: cut.glow, uRsFlash: cut.flash });
+      Object.assign(sh.uniforms, { uRsLine: cut.line, uRsSpace: cut.space, uRsTime: cut.time, uRsGlow: cut.glow, uRsFlash: cut.flash, uRsMode: cut.mode, uRsScan: cut.scan, uRsRank: cut.rank, uRsRankO: cut.rankO, uRsGrow: cut.grow });
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vRsP;\nuniform mat4 uRsSpace;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvRsP = (uRsSpace * modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRsP;\nvarying float vRsN;\nattribute float rsN;\nuniform mat4 uRsSpace;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvRsP = (uRsSpace * modelMatrix * vec4(transformed, 1.0)).xyz;\nvRsN = rsN;');
       let fs = sh.fragmentShader
         .replace('#include <common>', '#include <common>\n' + FIG3D_GLSL)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-          vec3 rsCell; float rsA = rsAge(rsCell);
+          // 퍼짐 모드: 판 경계선(약 1.5px). rsSeen = 스캔 고리가 지나가 선이 그어진 곳
+          // rsZone = 곧 로봇이 될 둘레(순서가 uRsLine 보다 조금 큰 곳까지) — 피부에 선은 여기에만 그어짐
+          // rsLns = 피부 선을 그리는지: 퍼짐 모드 전체 + 높이 모드(50% 이상)에서도 사람으로 남은 쪽(얼굴 등)
+          bool rsCy = uRsMode > .5 && uRsLine < .999;
+          bool rsLns = rsCy || (${robot ? 'false' : 'true'} && uRsLine > 0.0 && uRsLine < .999);
+          float rsPPx = 99.0, rsSock = 0.0, rsSockRim = 0.0, rsPR = 2.0; vec3 rsRel; float rsHc;
+          if (rsLns) {
+            // 화면 1px 의 표면 길이로 나눠 px 로(거리값의 fwidth 는 판 모서리에서 튀어 선이 점선처럼 끊김)
+            float rsPw = max(length(fwidth(vRsP)) * .7, 1e-6);
+            float rsED = rsPanel(rsRel, rsHc, rsPR); rsPPx = rsED / rsPw;
+            // 소켓 자국: 판 몇 개(1/7)에만 중심 근처 작은 네모 홈
+            float rsBox = max(max(abs(rsRel.x), abs(rsRel.y)), abs(rsRel.z)) - .13, rsBw = rsPw / RS_VS;
+            float rsOn = step(rsHc, .27);
+            rsSock = rsOn * (1.0 - smoothstep(-rsBw, rsBw, rsBox));
+            rsSockRim = rsOn * (1.0 - smoothstep(0.0, 1.5 * rsBw, abs(rsBox + 1.2 * rsBw)));
+          }
+          float rsPLn = 1.0 - smoothstep(.6, 1.6, rsPPx), rsSeen = rsCy ? step(vRsP.y, uRsScan) : rsLns ? 1.0 : 0.0;
+          float rsZone = rsCy ? 1.0 - smoothstep(0.0, .28, rsPR - uRsLine) : 0.0;
+          // 선은 퍼센트가 오르는 동안 스멀스멀 자라남: 노이즈 순서(rsOrd)가 uRsLine 에 비례한 문턱보다 작은 곳만.
+          // 로봇 판 둘레가 먼저, 선 끝(rsTip)은 하늘색으로 빛남
+          float rsGrow = 0.0, rsTip = 0.0;
+          if (rsLns) {
+            // 문턱: 20%면 몇 가닥, 50%쯤 얼굴의 절반, 90%쯤 대부분(노이즈 값은 .5 근처에 몰려 있음)
+            float rsRev = .4 + uRsLine * .4, rsOrd = rsVN(vRsP * 6.0) * .8 + rsVN(vRsP * 15.0 + 3.0) * .2 - .3 * rsZone;
+            rsGrow = rsSeen * (1.0 - smoothstep(rsRev - .02, rsRev, rsOrd));
+            rsTip = rsSeen * smoothstep(rsRev - .06, rsRev - .01, rsOrd) * (1.0 - smoothstep(rsRev - .01, rsRev, rsOrd)) * uRsGrow;   // 다 자라면 빛은 꺼지고 짙은 선만
+          }
+          vec3 rsCell; float rsA = rsAge(rsCell, rsPR);
           if (${robot ? 'rsA <= 0.0' : 'rsA > 0.0'}) discard;
-          float rsLn = rsSeamLine();`)
+          // 경계 관절 링(로봇 쪽 띠): 위아래 가장자리는 어둡게 해 도드라져 보이게.
+          // 퍼짐 모드는 패치 테두리를 화면 기준 3~4px 띠로(순서값은 표면마다 기울기가 달라 높이처럼 일정한 폭이 안 나옴)
+          float rsLn = rsCy ? rsPLn : rsSeamLine();
+          float rsRing = 0.0, rsBev = 0.0;
+          if (uRsLine < .999) {
+            if (uRsMode < .5) { rsRing = 1.0 - step(.022, rsA); rsBev = smoothstep(0.0, .004, rsA) * (1.0 - smoothstep(.017, .022, rsA)); }
+            else { rsRing = 0.0; rsBev = 0.0; }   // 퍼짐 모드는 판 이음선이 테두리 역할
+          }`)
         // 변신 번쩍임(#93): 몸 전체가 푸르게 빛나고 패널 선이 더 밝게
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           totalEmissiveRadiance += uRsFlash * (vec3(.45, .70, 1.0) * .85 + rsLn * vec3(.9, .97, 1.0) * 1.5);`);
       if (robot) fs = fs
-        // 원래 텍스처의 밝기만 살린 흰·하늘색 + 패널마다 다른 밝기, 가끔 파란 포인트 패널, 이음선은 어둡게 판 홈
+        // 팀 로봇 에셋과 같은 두 색: 원래 밝은 곳(피부·밝은 옷) = 흰 플라스틱 RB_White, 어두운 곳(머리카락·짙은 옷) = 연파랑 RB_Blue.
+        // 이음선은 RB_Seam 처럼 살짝 어두운 홈
         .replace('#include <map_fragment>', `#include <map_fragment>
           float rsL = dot(diffuseColor.rgb, vec3(.299, .587, .114));
-          float rsH = rsHash(rsCell + 17.0);
-          vec3 rsBase = mix(vec3(.62, .72, .93), vec3(.97, .98, 1.0), smoothstep(.12, .75, rsL)) * (.95 + .08 * rsH);
-          if (rsHash(rsCell + 41.0) > .9) rsBase = mix(rsBase, vec3(.30, .50, .96), .7);
-          diffuseColor.rgb = rsBase * (1.0 - rsLn * .4);`)
+          vec3 rsBase = mix(vec3(.318, .431, .879), vec3(.863, .863, .973), smoothstep(.10, .22, rsL));
+          diffuseColor.rgb = rsBase * (1.0 - rsLn * .28) * (.985 + .03 * rsHash(rsCell + 17.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.60, .85, 1.0) * (.4 + .6 * rsBev), rsRing);   // 안테나 끝(RB_TipBlue) 색`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor = mix(.16, .42, rsHash(rsCell + 5.0)) + rsLn * .3;`)
-        // 이음새의 푸른 빛(위로 흐르는 맥동) + 막 뒤집힌 패널의 번쩍임
+          roughnessFactor = mix(.42 + rsLn * .25, .2, rsRing);`)
+        // 이음새의 은은한 푸른 빛(위로 흐르는 맥동) + 막 뒤집힌 패널의 번쩍임
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float rsPulse = pow(.5 + .5 * sin(vRsP.y * 24.0 - uRsTime * 2.6), 6.0);
-          totalEmissiveRadiance += rsLn * (.16 + .55 * rsPulse) * vec3(.25, .55, 1.0);
+          totalEmissiveRadiance += rsLn * (.06 + .4 * rsPulse) * vec3(.25, .55, 1.0) * (1.0 - rsRing);
+          if (rsCy) totalEmissiveRadiance += rsPLn * vec3(.30, .78, 1.0) * (.8 + 1.2 * rsPulse);   // 판 이음선도 피부 선과 같은 빛
+          totalEmissiveRadiance += rsRing * vec3(.45, .80, 1.0) * (.2 + .8 * rsBev);
           float rsFresh = (1.0 - smoothstep(0.0, .09, rsA)) * uRsGlow;
           totalEmissiveRadiance += rsFresh * rsFresh * vec3(.35, .62, 1.0) * 1.3 + rsFresh * rsLn * vec3(.8, .95, 1.0) * 2.2;`);
       else fs = fs
+        // 퍼짐 모드: 스캔이 지나간 피부에 판 경계선이 홈처럼 새겨지고 하늘색으로 빛남
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          // 피부에 새겨진 판 선: 짙은 홈 + 바로 옆 밝은 턱(입체감). 머리카락처럼 어두운 곳은 거의 안 그음
+          float rsLum = dot(diffuseColor.rgb, vec3(.299, .587, .114)), rsOnSkin = smoothstep(.1, .25, rsLum) * rsGrow;
+          float rsCore = 1.0 - smoothstep(.6, 1.5, rsPPx), rsLip = smoothstep(1.2, 1.8, rsPPx) * (1.0 - smoothstep(1.8, 2.8, rsPPx));
+          diffuseColor.rgb *= 1.0 - rsCore * rsOnSkin * (.45 + .2 * rsZone);
+          diffuseColor.rgb *= 1.0 + rsLip * rsOnSkin * .07;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .17, .2), rsSock * rsOnSkin * rsZone * .85);   // 곧 로봇이 될 곳의 소켓
+          diffuseColor.rgb *= 1.0 + rsSockRim * rsOnSkin * rsZone * .2;`)
         // 사람 쪽: 경계 바로 위는 스캔되는 중 — 패널 선이 미리 빛나며 비침
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          float rsNear = (1.0 - smoothstep(0.0, .05, -rsA)) * uRsGlow;
-          totalEmissiveRadiance += rsNear * (vec3(.10, .22, .50) + rsLn * vec3(.55, .80, 1.0));`);
+          float rsNear = uRsMode < .5 ? (1.0 - smoothstep(0.0, .05, -rsA)) * uRsGlow : 0.0;
+          totalEmissiveRadiance += rsNear * (vec3(.10, .22, .50) + rsLn * vec3(.55, .80, 1.0));
+          float rsFlow = pow(.5 + .5 * sin(vRsP.y * 30.0 + vRsP.x * 9.0 - uRsTime * 3.0), 8.0);
+          float rsSkinL = smoothstep(.1, .25, rsLum);   // 머리카락처럼 어두운 곳은 빛도 안 냄
+          totalEmissiveRadiance += rsPLn * rsSkinL * vec3(.30, .78, 1.0) * (2.2 * rsTip + rsGrow * rsZone * .25 * rsFlow);   // 자라나는 선 끝만 빛남
+          totalEmissiveRadiance += rsSock * rsGrow * rsZone * vec3(.25, .7, 1.0) * (.15 + .5 * rsFlow);`);
       sh.fragmentShader = fs;
     };
     m.customProgramCacheKey = () => robot ? 'rs-robot' : 'rs-human';
@@ -3665,19 +4010,20 @@
     return m;
   }
 
-  // 로봇 재질: 금속(색·패널·빛은 fig3dSplit 셰이더에서)
+  // 로봇 재질: 팀 로봇처럼 반들한 플라스틱(색·패널·빛은 fig3dSplit 셰이더에서)
   function fig3dRobotMaterial(src) {
     const { THREE } = fig3dGfx;
-    return fig3dSplit(new THREE.MeshStandardMaterial({ map: src.map || null, normalMap: src.normalMap || null, metalness: .55, roughness: .3 }), true);
+    return fig3dSplit(new THREE.MeshPhysicalMaterial({ map: src.map || null, normalMap: src.normalMap || null, metalness: 0, roughness: .42, clearcoat: .6, clearcoatRoughness: .25 }), true);
   }
 
   function fig3dDispose(m) {
     if (!m) return;
     m.spin.removeFromParent();
+    m.rsRank?.tex.dispose();
     const seen = new Set();
     m.spin.traverse(o => {
       if (!o.isMesh) return;
-      if (o.userData.rsPart) { o.material.dispose(); return; }   // 형상은 로봇 에셋과 같이 씀
+      if (o.userData.rsPart) { o.material.dispose(); if (o.userData.rsOwnGeo) o.geometry.dispose(); return; }   // 형상은 로봇 에셋과 같이 씀(머리띠만 따로 만듦)
       [o.geometry, o.material].forEach(x => { if (x && !seen.has(x)) { seen.add(x); x.dispose(); } });
       Object.values(o.material || {}).forEach(t => { if (t?.isTexture && !seen.has(t)) { seen.add(t); t.dispose(); } });
     });
@@ -3691,15 +4037,16 @@
     const k = 1 / size.y;
     model.scale.setScalar(k);
     model.position.set(-c.x * k, -box.min.y * k, -c.z * k);
+    const rsRank = fig3dSpreadOrder(model);
     const robot = model.clone(true);   // 형상은 같이 쓰고 재질만 로봇
     model.traverse(o => { if (o.isMesh) o.material = fig3dSplit(o.material.clone(), false); });
     robot.traverse(o => { if (o.isMesh) o.material = fig3dRobotMaterial(o.material); });
     const face = new THREE.Group(), spin = new THREE.Group();
     face.rotation.y = FIG3D.face; face.add(model, robot); spin.add(face);
-    const m = { key, spin, r: Math.hypot(size.x, size.z) / 2 * k };
+    const m = { key, spin, r: Math.hypot(size.x, size.z) / 2 * k, rsRank };
     const head = fig3dHead(spin);
     m.headC = head.getCenter(new THREE.Vector3()); m.headR = head.getSize(new THREE.Vector3()).length() / 2;
-    m.parts = robotAsset && !head.isEmpty() ? fig3dParts(robotAsset, head, spin) : [];
+    m.parts = robotAsset && !head.isEmpty() ? fig3dParts(robotAsset, head, spin, fig3dEyes(model, head), model) : [];
     // 카메라: 발끝이 bottom, 머리 끝이 top 에 오게(돌아도 넘치지 않게 가로 반지름 r 을 넣어 계산)
     const sin = Math.sin(FIG3D.tilt), cos = Math.cos(FIG3D.tilt), aspect = FIG3D.w / FIG3D.h;
     let viewH = (cos + 2 * m.r * sin) / (FIG3D.bottom - FIG3D.top);
@@ -3709,6 +4056,7 @@
     fig3dDispose(fig3dModel);
     scene.add(spin);
     fig3dModel = m;
+    fig3dGfx.cut.rank.value = rsRank.tex; fig3dGfx.cut.rankO.value.copy(rsRank.o);
     return m;
   }
 
@@ -3732,11 +4080,19 @@
     return p;
   }
 
-  // 로봇화 cur% → 3D 자르는 높이와 스캔 고리 높이
+  // 로봇화 cur% → 3D 나누는 값과 스캔 고리 높이.
+  // 최종 %(cut.final)가 FIG3D_SPREAD 미만이면 퍼짐 모드: 고리는 cur 가 최종 %까지 오르는 동안 발끝→머리끝을 훑고, 지나간 곳의 로봇 패치가 드러남
+  const FIG3D_SPREAD = 50;
+  const FIG3D_SPREAD_PART = st => st.at !== 'ears' && st.at !== 'eyes';
   function fig3dCut(cur) {
-    const { cut } = fig3dGfx, m = fig3dModel, y = cur > 0 ? cur / 100 : -.01;
+    const { cut, ring } = fig3dGfx, spread = cut.final < FIG3D_SPREAD, y = cur > 0 ? cur / 100 : -.01;
+    const sweep = spread ? (cut.final > 0 ? Math.min(1, cur / cut.final) * 1.2 : 0) : y;   // 판은 고리보다 RS_LAG(.17) 뒤에서 뒤집히니 머리 위까지 더 감
+    cut.mode.value = spread ? 1 : 0;
     cut.line.value = y;
-    fig3dGfx.ring.position.y = Math.max(y, 0);
+    cut.scan.value = spread ? sweep : 9;
+    const f = cut.final > 0 ? Math.min(1, Math.max(0, cur / cut.final)) : 1;
+    cut.grow.value = f < .85 ? 1 : 1 - (f - .85) / .15;   // 선이 자라는 중(끝에 가까울수록 선 끝 빛이 꺼짐)
+    ring.position.y = Math.min(Math.max(sweep, 0), 1.03);
   }
 
   function fig3dShow(m) {
@@ -3746,7 +4102,7 @@
     camera.position.set(0, sin * 20, cos * 20); camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
     renderer.setPixelRatio(gfxPR()); renderer.setSize(FIG3D.w, FIG3D.h, false);
     const { ring } = fig3dGfx;
-    ring.scale.setScalar(Math.min(m.r * 1.45, halfW * .86)); ring.material.opacity = 0; cut.glow.value = 0;
+    ring.scale.setScalar(Math.min(m.r * 1.45, halfW * .86)); ring.material.opacity = 0; cut.glow.value = 0; cut.final = 100;
     // 다시 볼 때: 부품 숨기고 남은 효과·반짝이 정리
     cut.flash.value = 0; fig3dGfx.fx.length = 0;
     m.parts.forEach(st => st.items.forEach(it => { it.pivot.visible = false; }));
@@ -3846,8 +4202,9 @@
     await wait(1400); if (!ok()) return;
     const pct = (await scoreP).robot_percent, keep = 100 - pct; if (!ok()) return;   // 보통 이미 와 있음
     // 스캔: 발끝(100%) → (100-n)% 지점까지
+    if (use3d) fig3dGfx.cut.final = pct;   // 50% 미만이면 몸 전체에 퍼지는 방식
     res.classList.add('scan'); SFX.play('open');
-    const dur = 900 + pct * 32, t0 = performance.now();
+    const dur = use3d && pct < FIG3D_SPREAD ? 2600 : 900 + pct * 32, t0 = performance.now();   // 퍼짐 모드는 몸 전체를 훑으니 조금 길게
     let lastTick = -1;
     await new Promise(done => {
       const step = now => {
