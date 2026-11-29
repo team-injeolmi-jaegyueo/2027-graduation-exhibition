@@ -31,6 +31,8 @@
  *   ?sample=new  NO0 의 사진·토이 이미지·3D 로 면접을 처음부터(응답·진행·결과는 비움)
  * 샘플 모드에서는 NO0 에 아무것도 쓰지 않는다(update·answer·section·finish 는 보내지 않음). 점수는 stored 면 DB(읽기만), new 면 브라우저 계산.
  * Participants.sample = 'stored' | 'new' | null
+ * Participants.loadSample()  NO0 을 불러옴(장치 키 필요). 등록 없이 DEV 메뉴로 면접 단계에 들어갈 때 앱이 씀
+ * Participants.isSample(id)  NO0 인지. 한 번 불러온 NO0 의 id 는 이 브라우저에 기억하고, 모드와 상관없이 NO0 에는 쓰지 않음
  *
  * 이 네 가지는 Supabase가 없을 때(장치 키 없음)도 이 브라우저 localStorage에서 똑같이 동작한다(같은 브라우저의 탭끼리 공유).
  * 그때는 update·answer도 이 로컬 저장소의 체험자에게 기록된다(기존 로컬 면접자에게는 영향 없음).
@@ -58,6 +60,10 @@
   const ready = !!(base && cfg.SUPABASE_ANON_KEY && kioskKey);
   // 고정 샘플 NO0 (#89): 키오스크 화면에서만
   const SAMPLE = params.get('mode') === 'kiosk' && params.has('sample') ? (params.get('sample') === 'new' ? 'new' : 'stored') : null;
+  const SAMPLE_ID_STORE = 'pass-sample-id';
+  let sampleId = null;
+  try { sampleId = localStorage.getItem(SAMPLE_ID_STORE); } catch (e) {}
+  const isSample = id => !!id && id === sampleId;
   if (SAMPLE) console.info(`[sample] 샘플 모드(${SAMPLE}): 카드를 대면 NO0 을 불러오고 DB에는 쓰지 않음${ready ? '' : ' — 장치 키가 없어 불러올 수 없음(?kiosk=<키오스크 키>)'}`);
 
   async function rpc(fn, args) {
@@ -245,9 +251,15 @@
     });
   }
 
-  async function sampleLookup(uid) {
-    if (!ready) throw fail('28000', '샘플 NO0 을 불러오려면 키오스크 장치 키가 필요합니다');
+  async function loadSample() {
+    if (!ready) throw fail('28000', '샘플 NO0 을 불러오려면 장치 키가 필요합니다');
     const p = await rpc('kiosk_sample', {});
+    sampleId = p.id;
+    try { localStorage.setItem(SAMPLE_ID_STORE, p.id); } catch (e) {}
+    return p;
+  }
+  async function sampleLookup(uid) {
+    const p = await loadSample();
     p.card_uid = normalizeUid(uid);   // 다음 섹션에서 같은 카드로 이어 가도록 지금 댄 카드에 붙임(화면에서만)
     if (SAMPLE === 'new') Object.assign(p, { answers: [], answer_count: 0, progress: {}, finished: false, finished_at: null, result: null, stage: '등록 완료' });
     return p;
@@ -257,15 +269,17 @@
   window.Participants = {
     ready,
     sample: SAMPLE,
+    loadSample,
+    isSample,
     device: ready ? 'kiosk' : 'local',
     get pending() { return outbox.length; },
     onPending(fn) { listeners.add(fn); },
     tag: uid => rpc('kiosk_tag', { p_uid: String(uid) }),
-    update: (id, patch) => SAMPLE ? void 0 : ready ? enqueue('kiosk_update', { p_id: id, p_patch: patch }) : (local.has(id) && void local.update(id, patch)),
-    answer: (id, section, detail) => SAMPLE ? void 0 : ready ? enqueue('kiosk_answer', { p_id: id, p_section: String(section), p_detail: detail ?? {} })
+    update: (id, patch) => SAMPLE || isSample(id) ? void 0 : ready ? enqueue('kiosk_update', { p_id: id, p_patch: patch }) : (local.has(id) && void local.update(id, patch)),
+    answer: (id, section, detail) => SAMPLE || isSample(id) ? void 0 : ready ? enqueue('kiosk_answer', { p_id: id, p_section: String(section), p_detail: detail ?? {} })
                                            : (local.has(id) && void local.answer(id, section, detail)),
     list: () => rpc('kiosk_list', {}),
-    remove: id => rpc('kiosk_delete', { p_id: id }),
+    remove: id => isSample(id) ? Promise.reject(fail('42501', '샘플 NO0 은 지우지 않습니다')) : rpc('kiosk_delete', { p_id: id }),
     flush,
     // #45 입구 등록 → 카드 → 키오스크 설문
     register: (uid, { job, photo = null, name = null, profile = {} } = {}) => ready
@@ -275,7 +289,7 @@
     media: (id, kind = 'photo') => ready ? rpc('kiosk_media_get', { p_id: id, p_kind: kind }) : later(() => local.media(id, kind)),
     finish: (id, result) => {
       if (!result || typeof result !== 'object' || Array.isArray(result)) return Promise.reject(fail('22023', 'result must be an object'));
-      if (SAMPLE) return skip();
+      if (SAMPLE || isSample(id)) return skip();
       if (!ready) return later(() => local.finish(id, result));
       enqueue('kiosk_finish', { p_id: id, p_result: result });   // 응답들 뒤에 순서대로 보내짐
       return Promise.resolve({ queued: true });
@@ -283,14 +297,14 @@
     section: (id, key, event) => {
       if (!Object.hasOwn(SECTION_NAMES, key)) return Promise.reject(fail('22023', 'section must be person, fit or values'));
       if (event !== 'start' && event !== 'end') return Promise.reject(fail('22023', 'event must be start or end'));
-      if (SAMPLE) return skip();
+      if (SAMPLE || isSample(id)) return skip();
       if (!ready) return later(() => local.section(id, key, event));
       enqueue('kiosk_section', { p_id: id, p_section: key, p_event: event });
       return Promise.resolve({ queued: true });
     },
     // 점수는 저장된 응답으로 계산하므로 앞서 보낸 응답이 다 들어간 뒤에 부른다
     score: async (id, { waitMs = 5000 } = {}) => {
-      if (!ready || SAMPLE === 'new') return null;   // 샘플 처음부터: 이번에 고른 답은 DB에 없으므로 브라우저에서 계산
+      if (!ready || (isSample(id) && SAMPLE !== 'stored')) return null;   // NO0 으로 새로 한 면접: 이번에 고른 답은 DB에 없으므로 브라우저에서 계산
       if (!await drained(waitMs)) throw Object.assign(new Error('아직 보내지 못한 응답이 있어 점수를 계산할 수 없습니다'), { code: 'pending' });
       return rpc('kiosk_score', { p_id: id });
     },

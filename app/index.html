@@ -5285,10 +5285,39 @@
     b.disabled = true;
     PS.remove(id).then(drop, err => { console.error(err); b.disabled = false; b.textContent = '삭제 실패'; SFX.play('fail'); });
   });
-  document.getElementById('devList').addEventListener('click', e => {
+  // 등록 없이 DEV 로 면접 단계(인성 영역 안내부터)에 들어가면 고정 샘플 NO0(#89)을 지원자로 씀 — 사진·토이 이미지·3D 가 다 있음.
+  // 등록한 지원자가 있으면 그 사람 그대로. 장치 키가 없거나 불러오지 못하면 예전처럼 지원자 없이. NO0 에는 응답 등을 쓰지 않음(participants.js)
+  const DEV_PERSON_FROM = DEV_STEPS.findIndex(([t]) => t === '인성 영역 안내');
+  let devSample = null, devRun = 0;   // { p, photo, portrait } — 한 번 받아 두고 다시 씀
+  async function devSampleLoad() {
+    const cur = curUser();
+    if ((cur && !cur.sample) || !PS.ready || !PS.loadSample) return null;
+    if (devSample) return devSample;
+    try {
+      const p = await PS.loadSample();
+      const photo = (p.media || []).some(m => m.kind === 'photo' && m.has_data) ? (await PS.media(p.id, 'photo'))?.data || null : null;
+      devSample = { p, photo, portrait: photo ? await portraitFrom(photo) : null };
+      console.info('[sample] 등록한 지원자가 없어 샘플 NO0 으로 진행');
+      return devSample;
+    } catch (e) { console.warn('[sample] NO0 을 불러오지 못해 지원자 없이 진행:', e.message); return null; }
+  }
+  function devSampleApply(s) {
+    const u = putUser({ ...fromServer(s.p), remote: true, sample: true });
+    u.mediaKinds = (s.p.media || []).filter(m => m.has_data || m.storage_path).map(m => m.kind);
+    curId = u.id; capturedPhoto = s.photo; hadCam = !!s.photo; portraitPhoto = s.portrait;
+    saveUsers(); applyUser();
+    return u;
+  }
+  document.getElementById('devList').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     dev.classList.remove('open'); devBtn.setAttribute('aria-expanded', 'false');
-    resetFlow(); DEV_STEPS[+b.dataset.i][1]();
+    const i = +b.dataset.i, run = ++devRun;
+    const s = i >= DEV_PERSON_FROM ? await devSampleLoad() : null;
+    if (run !== devRun) return;   // 받는 사이 다른 단계를 누름
+    resetFlow();
+    const u = s && devSampleApply(s);
+    DEV_STEPS[i][1]();
+    if (u) loadToyFace(u);   // 배지 얼굴을 토이 이미지로(#81). 3D 는 결과 화면에서 알아서 받음(#74)
   });
   addEventListener('click', e => { if (!dev.contains(e.target)) { dev.classList.remove('open'); devBtn.setAttribute('aria-expanded', 'false'); } });
   document.getElementById('back').addEventListener('click', () => {

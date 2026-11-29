@@ -1,4 +1,4 @@
--- 고정 샘플 체험자 NO0 불러오기 시험 (20261129150000_sample_participant.sql)
+-- 고정 샘플 체험자 NO0 불러오기 시험 (20261129150000_sample_participant.sql, 160000_sample_participant_register.sql)
 --
 -- 한 트랜잭션 안에서 시험용 장치 키를 만들고 끝에 rollback 하므로 데이터가 남지 않는다.
 -- NO0 이 이미 있으면(팀 DB) 그 기록을 그대로 읽어 보고, 없으면(빈 로컬 DB) 시험용 NO0 을 만든다.
@@ -27,10 +27,11 @@ end $$;
 
 do $test$
 declare
-  reg text; kio text; adm text;
+  legacy text; reg text; kio text; adm text;
   pid uuid; seen timestamptz; dev text; n_answers int;
   s jsonb;
 begin
+  legacy := private.new_kiosk_key('test-sample-legacy');
   reg := private.new_device_key('test-sample-register', 'register');
   kio := private.new_device_key('test-sample-kiosk', 'kiosk');
   adm := private.new_device_key('test-sample-admin', 'admin');
@@ -57,7 +58,8 @@ begin
   perform pg_temp.ok('사진·생성물 목록이 함께 옴', jsonb_typeof(s->'media') = 'array' and jsonb_array_length(s->'media') >= 1);
   perform pg_temp.ok('완료 여부가 옴', jsonb_typeof(s->'finished') = 'boolean');
   perform pg_temp.ok('관리자 키로도 불러옴', (public.kiosk_sample(adm)->>'no')::int = 0);
-  perform pg_temp.expect_err('입구 키로는 못 부름', format('select public.kiosk_sample(%L)', reg), '42501');
+  perform pg_temp.ok('입구 키로도 불러옴(DEV 로 등록 없이 면접 단계에 들어갈 때)', (public.kiosk_sample(reg)->>'no')::int = 0);
+  perform pg_temp.expect_err('예전(legacy) 키로는 못 부름', format('select public.kiosk_sample(%L)', legacy), '42501');
   perform pg_temp.expect_err('틀린 키로는 못 부름', format('select public.kiosk_sample(%L)', 'wrong-key'), '28000');
 
   reset role;
