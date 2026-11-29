@@ -3509,8 +3509,60 @@
     return box;
   }
 
+  // 눈 찾기: 머리만 정면(+Z)에서 작게 그려, 위아래로 피부가 있는 어두운 점(눈)을 모음.
+  // 앞머리는 위가 머리카락이라 빠짐 → { x0, x1, y0, y1, z }(spin 좌표, z 는 눈 높이 얼굴 앞면) 또는 null
+  function fig3dEyes(model, head) {
+    const { THREE, renderer } = fig3dGfx;
+    const sx = head.max.x - head.min.x, sy = head.max.y - head.min.y;
+    if (!(sx > 0 && sy > 0)) return null;
+    const W = 160, H = Math.max(16, Math.round(W * sy / sx));
+    const sc = new THREE.Scene(), mats = [], meshes = [];
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      const mat = new THREE.MeshBasicMaterial({ map: o.material.map || null, color: o.material.color || 0xffffff }); mats.push(mat);
+      const c = new THREE.Mesh(o.geometry, mat); c.matrixAutoUpdate = false; c.matrix.copy(o.matrixWorld); sc.add(c); meshes.push(o);
+    });
+    const cam = new THREE.OrthographicCamera(head.min.x, head.max.x, head.max.y, head.min.y, .01, 10);
+    cam.position.set(0, 0, head.max.z + 1); cam.updateMatrixWorld();
+    const rt = new THREE.WebGLRenderTarget(W, H), px = new Uint8Array(W * H * 4);
+    const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+    renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(sc, cam);
+    renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+    renderer.setRenderTarget(null); renderer.setClearColor(cc, ca); rt.dispose(); mats.forEach(m => m.dispose());
+    const at = (x, y) => (y * W + x) * 4;   // y=0 이 아래
+    const skin = (x, y) => { const i = at(x, y); return px[i + 3] > 200 && px[i] > 90 && px[i] > px[i + 1] * 1.3; };
+    const dark = (x, y) => { const i = at(x, y); return px[i + 3] > 200 && Math.max(px[i], px[i + 1], px[i + 2]) < 22; };
+    const up = Math.round(H * .12), dn = Math.round(H * .16), pts = [];
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      if (!dark(x, y)) continue;
+      let a = false, b = false;
+      for (let k = 1; k <= up && !a; k++) { if (y + k >= H) break; if (skin(x, y + k)) a = true; else if (!dark(x, y + k)) break; }
+      for (let k = 1; k <= dn && !b; k++) { if (y - k < 0) break; if (skin(x, y - k)) b = true; else if (!dark(x, y - k)) break; }
+      if (a && b) pts.push(x, y);
+    }
+    if (pts.length < 2 * 12) return null;
+    const ys = pts.filter((_, i) => i % 2).sort((p, q) => p - q), my = ys[ys.length >> 1], band = H * .1;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      if (Math.abs(pts[i + 1] - my) > band) continue;
+      x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+    }
+    if (x1 - x0 < W * .12) return null;   // 눈 하나만 찾았거나 엉뚱한 점
+    const X = p => head.min.x + (p + .5) / W * sx, Y = p => head.min.y + (p + .5) / H * sy;
+    const e = { x0: X(x0), x1: X(x1), y0: Y(y0), y1: Y(y1), z: head.max.z };
+    // 얼굴 앞면 깊이: 두 눈과 미간에서 정면으로 쏴서 가장 앞
+    const ray = new THREE.Raycaster(), cy = (e.y0 + e.y1) / 2; let z = -Infinity;
+    for (const x of [e.x0 + (e.x1 - e.x0) * .2, (e.x0 + e.x1) / 2, e.x1 - (e.x1 - e.x0) * .2]) {
+      ray.set(new THREE.Vector3(x, cy, head.max.z + 1), new THREE.Vector3(0, 0, -1));
+      const hit = ray.intersectObjects(meshes, false)[0]; if (hit) z = Math.max(z, hit.point.z);
+    }
+    if (isFinite(z)) e.z = z;
+    return e;
+  }
+
   // 로봇 에셋에서 부품을 떼어 체험자 머리에 맞춘 묶음들 → [{ min, items: [{ pivot, s }] }]
-  function fig3dParts(robot, head, spin) {
+  // s: 다 나타났을 때 크기(Vector3). 고글(바이저)은 찾은 눈에 맞춰 따로 늘이고 줄임
+  function fig3dParts(robot, head, spin, eyes) {
     const { THREE } = fig3dGfx;
     const byName = n => robot.getObjectByName(n);
     const rHead = byName('Head'); if (!rHead) return [];
@@ -3532,6 +3584,14 @@
       const u = c.clone().sub(Rc).divide(Rh);                 // 로봇 머리 안에서의 자리(-1~1)
       const pivot = new THREE.Group(), inner = new THREE.Group();
       pivot.position.copy(Uc).add(u.multiply(Uh)); pivot.visible = false;
+      let sv = new THREE.Vector3().setScalar(s);
+      if (names.includes('Visor') && eyes) {
+        // 고글: 두 눈을 넉넉히 덮는 폭·높이로, 눈 높이 얼굴 바로 앞에
+        const gs = gb.getSize(new THREE.Vector3());
+        const w = Math.min((eyes.x1 - eyes.x0) * 1.45, Uh.x * 2 * .86), h = Math.max(w * .42, (eyes.y1 - eyes.y0) * 1.7);
+        sv = new THREE.Vector3(w / gs.x, h / gs.y, w / gs.x);
+        pivot.position.set((eyes.x0 + eyes.x1) / 2, (eyes.y0 + eyes.y1) / 2, eyes.z + .022 - (gb.max.z - c.z) * sv.z);
+      }
       inner.position.copy(c).negate(); pivot.add(inner);      // pivot 이 부품 가운데라 그 자리에서 커지며 나타남
       meshes.forEach(src => {
         const o = new THREE.Mesh(src.geometry, paint(src.material));
@@ -3539,7 +3599,7 @@
         o.userData.rsPart = true; inner.add(o);
       });
       spin.add(pivot);
-      return { pivot, s };
+      return { pivot, s: sv };
     }).filter(Boolean) }));
   }
 
@@ -3586,8 +3646,8 @@
       SFX.play('select');
       st.items.forEach(({ pivot, s }) => {
         pivot.visible = true; pivot.scale.setScalar(.001);
-        fig3dSparkle(m.spin, pivot.position, s * .25, 22);
-        fig3dFx(t => { const k = Math.min(1, t / .45); pivot.scale.setScalar(Math.max(.001, s * back(k))); return k < 1; });
+        fig3dSparkle(m.spin, pivot.position, s.x * .25, 22);
+        fig3dFx(t => { const k = Math.max(.001, back(Math.min(1, t / .45))); pivot.scale.copy(s).multiplyScalar(k); return t < .45; });
       });
       await wait(320); if (!ok()) return;
     }
@@ -3695,7 +3755,7 @@
     const m = { key, spin, r: Math.hypot(size.x, size.z) / 2 * k };
     const head = fig3dHead(spin);
     m.headC = head.getCenter(new THREE.Vector3()); m.headR = head.getSize(new THREE.Vector3()).length() / 2;
-    m.parts = robotAsset && !head.isEmpty() ? fig3dParts(robotAsset, head, spin) : [];
+    m.parts = robotAsset && !head.isEmpty() ? fig3dParts(robotAsset, head, spin, fig3dEyes(model, head)) : [];
     // 카메라: 발끝이 bottom, 머리 끝이 top 에 오게(돌아도 넘치지 않게 가로 반지름 r 을 넣어 계산)
     const sin = Math.sin(FIG3D.tilt), cos = Math.cos(FIG3D.tilt), aspect = FIG3D.w / FIG3D.h;
     let viewH = (cos + 2 * m.r * sin) / (FIG3D.bottom - FIG3D.top);
