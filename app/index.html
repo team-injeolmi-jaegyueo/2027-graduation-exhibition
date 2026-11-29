@@ -3126,7 +3126,7 @@
   let figureRun = 0, figureUrl = null;
   function clearFigure() {
     figureRun++;
-    if (figureUrl) URL.revokeObjectURL(figureUrl);
+    if (figureUrl?.startsWith('blob:')) URL.revokeObjectURL(figureUrl);
     figureUrl = null;
     profileFig.style.backgroundImage = '';
     profile.classList.remove('gen', 'fig-on');
@@ -3158,6 +3158,23 @@
     stage.dispatchEvent(new CustomEvent('figureready', { detail: figureUrl }));
   }
   stage.addEventListener('photocaptured', e => { if (hadCam && e.detail) requestFigure(e.detail); });
+  // 키오스크(#81): 중앙 PC 생성기(#23)가 DB 에 저장한 토이 이미지(toy_2d, meta.url = 서명 URL)로 배지 얼굴 교체.
+  // 아직 없거나(만드는 중·실패) 불러오지 못하면 촬영 사진 그대로
+  async function loadToyFace(u) {
+    const PSx = window.Participants;
+    if (!u || !PSx?.ready || !(u.mediaKinds || []).includes('toy_2d')) return;
+    const run = figureRun;
+    try {
+      const m = await PSx.media(u.id, 'toy_2d'), url = m?.status === 'ready' && m.meta?.url;
+      if (!url || (m.meta.url_expires_at && Date.parse(m.meta.url_expires_at) < Date.now())) return;
+      await new Promise((ok, no) => { const im = new Image(); im.onload = ok; im.onerror = () => no(new Error('이미지를 받지 못함')); im.src = url; });
+      if (run !== figureRun || curId !== u.id) return;   // 그새 다른 체험자로 바뀜
+      figureUrl = url;
+      showFigure();
+    } catch (e) {
+      if (run === figureRun) console.warn('[figure] 토이 이미지를 불러오지 못해 촬영 사진 유지:', e.message);
+    }
+  }
 
   /* ───────── NFC 카드 태그: 사진 촬영 후 인성 영역 안내 전 (Figma 879:918) ─────────
      촬영 → 카드 태그 화면 → 태그 확인 → 인성 영역 안내(다시 등장) → '면접 시작하기' → 인성 Q1
@@ -5036,6 +5053,7 @@
     flowRestoreAnswers(u);
     toSectionDirect(u.job || 'design');
     profileImg.parentElement.classList.toggle('ph', !hadCam);
+    loadToyFace(u);   // 배지 얼굴을 AI 토이 이미지로(있으면, #81)
     stage.dataset.person = u.no;
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
     if (idx > 0 && idx < SECTIONS.length) goSection(idx); else replaySectionIn();
