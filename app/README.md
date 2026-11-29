@@ -115,7 +115,7 @@ Figma `design system › component` 섹션의 컴포넌트 이름과 코드 클�
 
 - 브라우저 정책상 첫 클릭·키 입력 전에는 소리가 나지 않습니다. 키오스크 Chromium을 `--autoplay-policy=no-user-gesture-required`로 띄우면 화면이 뜨자마자 BGM이 나옵니다.
 - **M 키**로 효과음과 배경음악을 같이 끄고 켭니다(브라우저에 기억).
-- BGM 볼륨은 `bgm.js`의 `VOLUME`(기본 0.05)에서 고칩니다. 콘솔에서 `BGM.volume = 0.08`로 바로 들어볼 수 있습니다. 곡 끝 2초 무음은 건너뛰고 처음으로 돌아갑니다(`LOOP_END`).
+- BGM 볼륨은 `bgm.js`의 `VOLUME`(기본 0.03)에서 고칩니다. 콘솔에서 `BGM.volume = 0.05`로 바로 들어볼 수 있습니다. 곡 끝 2초 무음은 건너뛰고 처음으로 돌아갑니다(`LOOP_END`).
 - 콘솔에서 `SFX.test()`를 실행하면 모든 효과음을 차례로 들을 수 있습니다.
 - 전체 볼륨은 `sfx.js`의 `VOLUME`, 소리별 모양은 `SOUNDS`에서 고칩니다. 코드에서는 `SFX.play('confirm')`처럼 부릅니다.
 
