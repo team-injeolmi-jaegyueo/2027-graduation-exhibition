@@ -7,6 +7,7 @@
 //   node experiments/photo-to-figure/worker.mjs --once        # 지금 있는 것만 처리하고 끝
 //   node experiments/photo-to-figure/worker.mjs --dry-run     # 무엇을 만들지 목록만 (아무것도 쓰지 않음)
 //   FIGURE_MOCK=1 node …/worker.mjs                           # OpenAI·Tripo 대신 마스터 이미지·robot.glb (DB·Storage 연결만 확인)
+// 3D 압축(glb.mjs)에 패키지가 필요합니다: 이 폴더에서 npm install 한 번
 import { parseArgs } from 'node:util';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -76,8 +77,18 @@ export async function processJob(job, { store, cfg, mock, master, mockModel, moc
       let out;
       if (mock) { await sleep(mockDelayMs); out = { glb: await readFile(mockModel), preview: null, taskId: null, credits: null }; }
       else out = await makeModel(png, cfg, (line) => log(`${tag}${line}`));
-      buf = out.glb; type = 'model/gltf-binary';
+      type = 'model/gltf-binary';
       meta = { model: mock ? 'mock' : cfg.tripoModel, texture_quality: mock ? undefined : cfg.tripoTextureQuality, face_limit: mock ? undefined : cfg.tripoFaceLimit, task_id: out.taskId, credits: out.credits };
+      // 형상만 Draco 로 압축(면 수·텍스처 그대로). 압축이 실패해도 3D 는 버리지 않고 원본을 올린다
+      try {
+        const { compressGlb } = await import('./glb.mjs');
+        const c = await compressGlb(out.glb, cfg.glbCompress);
+        buf = c.glb; meta.compression = c.compression; meta.original_bytes = c.originalBytes;
+        if (c.compression) log(`${tag} 압축 ${c.compression}: ${(c.originalBytes / 1e6).toFixed(1)}MB → ${(buf.length / 1e6).toFixed(1)}MB`);
+      } catch (e) {
+        buf = out.glb; meta.compression = null; meta.compress_error = String(e.message).slice(0, 300);
+        log(`${tag} 압축 실패, 원본으로 저장: ${e.message}`);
+      }
       if (out.preview) {
         const previewPath = `${id}/model_3d-preview.png`;
         await store.upload(previewPath, out.preview, 'image/png');
@@ -161,8 +172,14 @@ async function main() {
     if (with3d && !cfg.tripoKey) stop('TRIPO_API_KEY 가 없습니다. 토이 이미지만 만들려면 --skip-3d');
   }
 
+  if (with3d && cfg.glbCompress !== 'none') {
+    try { await import('./glb.mjs'); }
+    catch (e) { stop(`3D 압축 패키지를 불러오지 못했습니다(${e.code || e.message}). ${path.relative(process.cwd(), here) || '.'} 에서 npm install 을 한 번 하세요. 압축 없이 돌리려면 FIGURE_GLB_COMPRESS=none`); }
+  }
+  if (!['draco', 'none'].includes(cfg.glbCompress)) stop(`FIGURE_GLB_COMPRESS 는 draco·none 중 하나여야 합니다: ${cfg.glbCompress}`);
+
   const store = createStore(sc);
-  console.log(`생성기: ${sc.url} · ${since} 이후 사진 · ${mock ? '모의(mock)' : `이미지 ${cfg.openaiRoute}:${cfg.imageModel}${with3d ? ` · 3D ${cfg.tripoModel}` : ' · 3D 안 함'}`} · 동시 ${concurrency}건`);
+  console.log(`생성기: ${sc.url} · ${since} 이후 사진 · ${mock ? '모의(mock)' : `이미지 ${cfg.openaiRoute}:${cfg.imageModel}${with3d ? ` · 3D ${cfg.tripoModel}${cfg.tripoFaceLimit ? ` 면 ${cfg.tripoFaceLimit}` : ''} → ${cfg.glbCompress === 'none' ? '압축 안 함' : 'Draco 고정밀'}` : ' · 3D 안 함'}`} · 동시 ${concurrency}건`);
 
   if (a['dry-run']) {
     const jobs = planJobs(await store.listMedia(since), plan);
