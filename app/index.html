@@ -5543,7 +5543,7 @@
     regPending = { job: stage.dataset.job, photo: hadCam ? capturedPhoto : null };
     if (REG_CARD) return flowCardTag(REG_CARD);   // 고정 카드: 바로 등록
     camHint.textContent = '받은 카드를 리더기에 대 주세요';
-    cardToast(`사진 촬영 완료! 받은 카드를 리더기에 대 주세요<small>${esc(jobName(regPending.job))} 직무</small>`, 'ok', 0);
+    cardToast('사진 촬영 완료! 받은 카드를 리더기에 대 주세요', 'ok', 0);
     SFX.play('confirm');
   }
   async function flowRegisterTag(uid) {
