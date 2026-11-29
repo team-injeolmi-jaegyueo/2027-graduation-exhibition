@@ -3196,7 +3196,7 @@
     clearTimeout(nfcTimer);
     nfcDlg.classList.remove('closing', 'wide');
     nfcSet('wait', '지원자님의 카드를 태그해주세요');
-    document.getElementById('nfcSkip').hidden = !!PS.ready || MODE === 'kiosk';   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기. 키오스크는 등록된 카드가 있어야 함
+    document.getElementById('nfcSkip').hidden = !PS.sample && (!!PS.ready || MODE === 'kiosk');   // 리더기·서버가 없는 데모(웹 배포)에서만 건너뛰기. 키오스크는 등록된 카드가 있어야 함(샘플 NO0 #89 은 예외)
     document.activeElement?.blur();
     nfcDlg.classList.add('open'); nfcDlg.setAttribute('aria-hidden', 'false'); SFX.play('open');
     nfcTimer = setTimeout(() => nfcDlg.classList.add('wide'), 380);   // 알약이 내려온 뒤 패널로 펼쳐짐
@@ -3221,7 +3221,10 @@
     nfcSet('err', msg);
     nfcTimer = setTimeout(() => { if (nfcOn()) nfcSet('wait', '지원자님의 카드를 다시 태그해주세요'); }, 2600);
   }
-  document.getElementById('nfcSkip').addEventListener('click', () => CardReader.simulate('demo' + Date.now()));
+  // 샘플 NO0(#89): 리더기 없이도 같은 가짜 카드로 섹션마다 이어 갈 수 있게
+  const SAMPLE_UID = 'SAMPLE0', SAMPLE = window.Participants?.sample || null;   // PS 는 아래에서 정의됨
+  if (SAMPLE) document.getElementById('nfcSkip').textContent = `샘플 NO0 불러오기${SAMPLE === 'new' ? '(처음부터)' : ''}`;
+  document.getElementById('nfcSkip').addEventListener('click', () => CardReader.simulate(SAMPLE ? SAMPLE_UID : 'demo' + Date.now()));
   function beginSection() {   // 섹션 안내 → 질문 또는 직무 과제
     const job = stage.dataset.job;
     if (!SECTIONS[curSec].tests?.[job]) startQuestion(curSec);
@@ -3229,7 +3232,7 @@
     else startArcade(job);
   }
   // 키오스크(#45)는 섹션마다 카드로 시작. 기본 흐름은 인성 영역에서 카드가 아직 없으면 NFC 카드 태그 화면(#58)
-  document.getElementById('secStart').addEventListener('click', () => MODE === 'kiosk' ? flowKioskHint()
+  document.getElementById('secStart').addEventListener('click', () => MODE === 'kiosk' ? (PS.sample && flowPerson() ? CardReader.simulate(flowPerson().cardUid) : flowKioskHint())
     : needCard() ? openNfc() : beginSection());   // 태그 화면을 건너뛴 경우의 대비
 
   /* ───────── 섹션 질문 ───────── */
