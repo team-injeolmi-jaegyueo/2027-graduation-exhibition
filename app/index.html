@@ -493,8 +493,9 @@
   .gp-scan { background: linear-gradient(90deg, rgba(22,96,255,0), #9cc2ff 15%, var(--gray-0) 50%, #9cc2ff 85%, rgba(22,96,255,0)); box-shadow: 0 0 18px 4px rgba(22,96,255,.45); }
   /* ═════════ 입구 등록 완료 영상 — 촬영·카드 등록이 끝나면 화면 전체에 소개 영상을 소리와 함께 한 번 틀고, 끝나면 처음 화면으로 ═════════ */
   .entrance-video { position: fixed; inset: 0; z-index: 9000; background: #000; opacity: 0; visibility: hidden; transition: opacity .6s ease, visibility 0s linear .6s; }
-  .entrance-video.on { opacity: 1; visibility: visible; transition: opacity .6s ease; }
-  .entrance-video video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+  .entrance-video.on { opacity: 1; visibility: visible; transition: opacity 1s ease-in-out; }   /* 들어올 때는 화면이 서서히 검게(ENTRANCE_FADE_MS와 맞춤) */
+  .entrance-video video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; opacity: 0; transition: opacity .5s ease; }
+  .entrance-video.playing video { opacity: 1; }   /* 검은 화면이 다 덮인 뒤에 영상이 나타나며 재생 */
   /* 영상 위 카드 안내 띠(영상 자막이 아래쪽이라 위에) — 상단 토스트와 같은 모양, 화면 크기에 맞춰 */
   .ev-note { position: absolute; left: 50%; top: clamp(16px, 3.5vh, 40px); margin: 0; transform: translate(-50%, -12px); opacity: 0; pointer-events: none; white-space: nowrap;
     padding: clamp(10px, 1.6vh, 18px) clamp(20px, 2.2vw, 32px); border-radius: 999px; background: rgba(8,20,39,.82); color: #fff;
@@ -5456,6 +5457,7 @@
      디자인 전이라 새 화면 없이 기존 화면 + 상단 토스트로만 안내한다. */
   const FLOW_IDLE_MS = 3 * 60 * 1000;   // 이만큼 아무 입력이 없으면 처음 화면으로
   const ENTRANCE_VIDEO = '../assets/video/entrance-intro.mp4?v=1';   // 입구 등록 완료 후 전체 화면 영상(56초)
+  const ENTRANCE_FADE_MS = 1000, ENTRANCE_HOLD_MS = 400;   // 촬영 화면이 검게 바뀌는 시간(CSS .entrance-video.on 과 맞춤) + 검은 화면으로 잠깐 멈춤
   // 리더기·카드가 하나뿐일 때(중간전시): 입구 주소에 ?card=<카드 번호>를 붙이면 촬영 후 '확인'만 눌러도 그 카드로 등록.
   // 같은 카드를 다음 사람이 다시 쓰면 이전 사람과의 연결만 끊기고 기록은 남는다
   const REG_CARD = MODE === 'register' ? (new URLSearchParams(location.search).get('card') || '').trim() || null : null;
@@ -5523,7 +5525,7 @@
   const entranceBox = document.getElementById('entranceVideo'), entranceVid = document.getElementById('entranceVid'), entranceNote = document.getElementById('entranceNote');
   if (MODE === 'register') { entranceVid.preload = 'auto'; entranceVid.src = ENTRANCE_VIDEO; }   // 키오스크에서는 안 받음
   const entranceOn = () => entranceBox.classList.contains('on');
-  let entranceEnded = false, entranceTimer = 0, noteTimer = 0;
+  let entranceEnded = false, entranceTimer = 0, noteTimer = 0, entranceFadeTimer = 0;
   // 등록 안내: 영상이 떠 있으면 영상 위 띠, 아니면 원래 상단 토스트
   function regNote(kind, html, ms) {
     if (!entranceOn()) { entranceNote.classList.remove('on'); return cardToast(html, kind, ms); }
@@ -5531,18 +5533,28 @@
     entranceNote.innerHTML = html; entranceNote.dataset.kind = kind; entranceNote.classList.add('on');
     clearTimeout(noteTimer); if (ms) noteTimer = setTimeout(() => entranceNote.classList.remove('on'), ms);
   }
+  // 촬영 화면이 먼저 서서히 검게 바뀌고, 다 덮이면 그때 영상이 처음부터 재생된다.
+  // 사파리는 '확인' 클릭 안에서 재생을 시작해야 소리가 허용되므로, 클릭 때 소리 0으로 몰래 틀어 두고 검은 화면이 다 덮이면 처음으로 돌려 소리를 켬
   function playEntranceVideo() {
     if (!entranceVid.src) return;
-    entranceEnded = false; clearTimeout(entranceTimer); clearTimeout(regHomeTimer);
-    entranceVid.currentTime = 0;
+    entranceEnded = false; clearTimeout(entranceTimer); clearTimeout(regHomeTimer); clearTimeout(entranceFadeTimer);
+    entranceBox.classList.remove('playing');
+    entranceVid.currentTime = 0; entranceVid.volume = 0;
     entranceVid.muted = !!window.SFX?.muted;   // M 키로 소리를 꺼 둔 경우
+    entranceVid.play().catch(() => {});        // 소리 허용만 받아 둠(실패하면 아래 startEntranceVideo 에서 다시)
     entranceBox.classList.add('on'); entranceBox.setAttribute('aria-hidden', 'false');
-    window.BGM?.duck(0, 10 * 60 * 1000);       // 영상 소리와 겹치지 않게 배경음악은 잠시 끔
-    entranceVid.play().catch(() => { entranceVid.muted = true; return entranceVid.play(); })   // 소리 자동재생이 막히면 소리 없이라도
+    window.BGM?.duck(0, 10 * 60 * 1000);       // 영상 소리와 겹치지 않게 배경음악은 잠시 끔(검게 바뀌는 동안 같이 줄어듦)
+    entranceFadeTimer = setTimeout(startEntranceVideo, ENTRANCE_FADE_MS + ENTRANCE_HOLD_MS);
+  }
+  function startEntranceVideo() {
+    if (!entranceOn()) return;   // 검게 바뀌는 사이에 Esc 등으로 닫힘
+    closeDlg(photo, () => photo.classList.remove('cam', 'shot', 'nocam', 'counting', 'flash'));   // 검은 화면 뒤에서 촬영창 접기
+    entranceVid.currentTime = 0; entranceVid.volume = 1;
+    entranceBox.classList.add('playing');
+    Promise.resolve(entranceVid.paused ? entranceVid.play() : undefined).catch(() => { entranceVid.muted = true; return entranceVid.play(); })   // 소리 자동재생이 막히면 소리 없이라도
       .catch(e => { console.warn('[entrance] 영상 자동재생 실패:', e.message); entranceStop(); if (regPending) cardToast('받은 카드를 리더기에 대 주세요', 'ok', 0); });
     const len = Number.isFinite(entranceVid.duration) ? entranceVid.duration : 60;
     entranceTimer = setTimeout(entranceDone, (len + 5) * 1000);   // 끝 이벤트가 안 와도
-    closeDlg(photo, () => photo.classList.remove('cam', 'shot', 'nocam', 'counting', 'flash'));   // 영상 뒤에서 촬영창 접기
   }
   function entranceDone() {   // 영상 끝: 등록됐으면 처음 화면, 아직 카드를 안 댔으면 마지막 장면에서 기다림
     if (!entranceOn() || entranceEnded) return;
@@ -5551,10 +5563,10 @@
     else if (entranceNote.dataset.kind !== 'err') regNote('ok', '받은 카드를 리더기에 대 주세요', 0);
   }
   function entranceStop() {
-    clearTimeout(entranceTimer); clearTimeout(noteTimer); entranceEnded = false;
+    clearTimeout(entranceTimer); clearTimeout(noteTimer); clearTimeout(entranceFadeTimer); entranceEnded = false;
     if (!entranceOn()) return;
     entranceBox.classList.remove('on'); entranceBox.setAttribute('aria-hidden', 'true'); entranceNote.classList.remove('on');
-    setTimeout(() => { if (!entranceOn()) entranceVid.pause(); }, 650);
+    setTimeout(() => { if (!entranceOn()) { entranceVid.pause(); entranceBox.classList.remove('playing'); } }, 650);
     window.BGM?.duck(1, 0);
   }
   entranceVid.addEventListener('ended', entranceDone);
