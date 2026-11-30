@@ -79,12 +79,13 @@ export async function processJob(job, { store, cfg, mock, master, mockModel, moc
       else out = await makeModel(png, cfg, (line) => log(`${tag}${line}`));
       type = 'model/gltf-binary';
       meta = { model: mock ? 'mock' : cfg.tripoModel, texture_quality: mock ? undefined : cfg.tripoTextureQuality, face_limit: mock ? undefined : cfg.tripoFaceLimit, task_id: out.taskId, credits: out.credits };
-      // 형상만 Draco 로 압축(면 수·텍스처 그대로). 압축이 실패해도 3D 는 버리지 않고 원본을 올린다
+      // 정점이 많으면 줄이고(텍스처 그대로) 형상을 Draco 로 압축. 실패해도 3D 는 버리지 않고 원본을 올린다
       try {
         const { compressGlb } = await import('./glb.mjs');
-        const c = await compressGlb(out.glb, cfg.glbCompress);
+        const c = await compressGlb(out.glb, cfg.glbCompress, { maxVertices: cfg.glbMaxVertices });
         buf = c.glb; meta.compression = c.compression; meta.original_bytes = c.originalBytes;
-        if (c.compression) log(`${tag} 압축 ${c.compression}: ${(c.originalBytes / 1e6).toFixed(1)}MB → ${(buf.length / 1e6).toFixed(1)}MB`);
+        meta.vertices = c.vertices; meta.original_vertices = c.originalVertices;
+        if (buf !== out.glb) log(`${tag} 줄이기·압축 ${c.compression ?? '없음'}: ${(c.originalBytes / 1e6).toFixed(1)}MB → ${(buf.length / 1e6).toFixed(1)}MB, 정점 ${c.originalVertices.toLocaleString()} → ${c.vertices.toLocaleString()}`);
       } catch (e) {
         buf = out.glb; meta.compression = null; meta.compress_error = String(e.message).slice(0, 300);
         log(`${tag} 압축 실패, 원본으로 저장: ${e.message}`);
@@ -172,14 +173,15 @@ async function main() {
     if (with3d && !cfg.tripoKey) stop('TRIPO_API_KEY 가 없습니다. 토이 이미지만 만들려면 --skip-3d');
   }
 
-  if (with3d && cfg.glbCompress !== 'none') {
+  if (with3d && (cfg.glbCompress !== 'none' || cfg.glbMaxVertices > 0)) {
     try { await import('./glb.mjs'); }
-    catch (e) { stop(`3D 압축 패키지를 불러오지 못했습니다(${e.code || e.message}). ${path.relative(process.cwd(), here) || '.'} 에서 npm install 을 한 번 하세요. 압축 없이 돌리려면 FIGURE_GLB_COMPRESS=none`); }
+    catch (e) { stop(`3D 압축 패키지를 불러오지 못했습니다(${e.code || e.message}). ${path.relative(process.cwd(), here) || '.'} 에서 npm install 을 한 번 하세요. 줄이기·압축 없이 돌리려면 FIGURE_GLB_COMPRESS=none FIGURE_GLB_MAX_VERTS=0`); }
   }
   if (!['draco', 'none'].includes(cfg.glbCompress)) stop(`FIGURE_GLB_COMPRESS 는 draco·none 중 하나여야 합니다: ${cfg.glbCompress}`);
+  if (!(Number.isInteger(cfg.glbMaxVertices) && cfg.glbMaxVertices >= 0)) stop(`FIGURE_GLB_MAX_VERTS 는 0 이상의 정수여야 합니다(0 = 줄이지 않음): ${process.env.FIGURE_GLB_MAX_VERTS}`);
 
   const store = createStore(sc);
-  console.log(`생성기: ${sc.url} · ${since} 이후 사진 · ${mock ? '모의(mock)' : `이미지 ${cfg.openaiRoute}:${cfg.imageModel}${with3d ? ` · 3D ${cfg.tripoModel}${cfg.tripoFaceLimit ? ` 면 ${cfg.tripoFaceLimit}` : ''} → ${cfg.glbCompress === 'none' ? '압축 안 함' : 'Draco 고정밀'}` : ' · 3D 안 함'}`} · 동시 ${concurrency}건`);
+  console.log(`생성기: ${sc.url} · ${since} 이후 사진 · ${mock ? '모의(mock)' : `이미지 ${cfg.openaiRoute}:${cfg.imageModel}${with3d ? ` · 3D ${cfg.tripoModel}${cfg.tripoFaceLimit ? ` 면 ${cfg.tripoFaceLimit}` : ''} → ${cfg.glbMaxVertices ? `정점 ${cfg.glbMaxVertices.toLocaleString()} 이하 · ` : ''}${cfg.glbCompress === 'none' ? '압축 안 함' : 'Draco 고정밀'}` : ' · 3D 안 함'}`} · 동시 ${concurrency}건`);
 
   if (a['dry-run']) {
     const jobs = planJobs(await store.listMedia(since), plan);

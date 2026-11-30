@@ -104,7 +104,7 @@ function fakeServer({ openaiStatus = 200, tripoState = 'success', buckets = [] }
 
   return new Promise((r) => server.listen(0, () => {
     const base = `http://localhost:${server.address().port}`;
-    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2', FIGURE_GLB_COMPRESS: 'none' });
+    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2', FIGURE_GLB_COMPRESS: 'none', FIGURE_GLB_MAX_VERTS: '0' });
     const store = createStore(storeConfig({ SUPABASE_URL: base + '/', SUPABASE_SECRET_KEY: 'sb_secret_test' }));
     r({ server, base, cfg, store, media, objects, seen, put });
   }));
