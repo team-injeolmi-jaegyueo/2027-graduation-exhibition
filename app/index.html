@@ -495,6 +495,14 @@
   .entrance-video { position: fixed; inset: 0; z-index: 9000; background: #000; opacity: 0; visibility: hidden; transition: opacity .6s ease, visibility 0s linear .6s; }
   .entrance-video.on { opacity: 1; visibility: visible; transition: opacity .6s ease; }
   .entrance-video video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+  /* 영상 위 카드 안내 띠(영상 자막이 아래쪽이라 위에) — 상단 토스트와 같은 모양, 화면 크기에 맞춰 */
+  .ev-note { position: absolute; left: 50%; top: clamp(16px, 3.5vh, 40px); margin: 0; transform: translate(-50%, -12px); opacity: 0; pointer-events: none; white-space: nowrap;
+    padding: clamp(10px, 1.6vh, 18px) clamp(20px, 2.2vw, 32px); border-radius: 999px; background: rgba(8,20,39,.82); color: #fff;
+    font: 700 clamp(16px, 1.25vw, 24px)/1.4 var(--font-sans); box-shadow: 0 12px 40px rgba(0,0,0,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: opacity .3s ease, transform .4s cubic-bezier(.2,1,.3,1); }
+  .ev-note.on { opacity: 1; transform: translate(-50%, 0); }
+  .ev-note[data-kind="err"] { background: var(--red-500); }
+  .ev-note small { margin-left: 10px; font-weight: 500; opacity: .7; }
 
 
   /* ═════════ NFC 카드 태그 (Figma 879:918) ═════════
@@ -2417,7 +2425,7 @@
 </div>
 
 <!-- 입구 등록 완료 영상(?mode=register 에서만 불러옴) — #stage 의 크기 조정과 상관없이 브라우저 화면 전체를 덮음 -->
-<div class="entrance-video" id="entranceVideo" aria-hidden="true"><video id="entranceVid" playsinline preload="none"></video></div>
+<div class="entrance-video" id="entranceVideo" aria-hidden="true"><video id="entranceVid" playsinline preload="none"></video><p class="ev-note" id="entranceNote" role="status" aria-live="polite"></p></div>
 
 <script src="card-reader.js"></script>
 <script src="config.js"></script>
@@ -5465,19 +5473,22 @@
   }
   // 대기실 대화 답변은 체험자가 생기기 전이라 모아 뒀다가 등록할 때 같이 저장
   stage.addEventListener('answer', e => { if (MODE === 'register' && !curUser()) regLobby.push(e.detail); });
+  // 촬영 '확인' → 바로 화면 전체에 소개 영상(소리 포함). 카드는 영상이 나오는 동안 대면 뒤에서 등록되고, 안내는 영상 위 작은 띠로.
+  // 영상이 끝날 때까지 카드를 안 댔으면 마지막 장면에서 기다렸다가, 등록되면 처음 화면으로. 운영자는 Esc 로 건너뜀
   function flowRegisterAwaitCard() {
     if (!isOpen(photo) || !photo.classList.contains('shot')) return;
     regPending = { job: stage.dataset.job, photo: hadCam ? capturedPhoto : null };
+    playEntranceVideo();   // '확인'을 누른 그 순간(사용자 입력 안)에 틀어야 소리 자동재생이 막히지 않음
     if (REG_CARD) return flowCardTag(REG_CARD);   // 고정 카드: 바로 등록
     camHint.textContent = '받은 카드를 리더기에 대 주세요';
-    cardToast('사진 촬영 완료! 받은 카드를 리더기에 대 주세요', 'ok', 0);
+    regNote('ok', '받은 카드를 리더기에 대 주세요', 0);
     SFX.play('confirm');
   }
   async function flowRegisterTag(uid) {
-    if (!regPending || !isOpen(photo)) {   // 직무 선택·촬영 전
+    if (!regPending) {   // 직무 선택·촬영 전
       cardToast('직무를 고르고 사진을 찍은 뒤에 카드를 대 주세요', 'err'); SFX.play('fail'); return;
     }
-    cardToast('등록하는 중…', 'ok', 0);
+    regNote('ok', '등록하는 중…', 0);
     try {
       const photoData = await PS.shrinkPhoto(regPending.photo);
       const p = await PS.register(uid, { job: regPending.job, photo: photoData });
@@ -5485,48 +5496,61 @@
       for (const d of regLobby) { (u.answers ||= []).push({ section: 'lobby', detail: d, answered_at: new Date().toISOString() }); PS.answer(u.id, 'lobby', d); }
       u.answerCount = (u.answers || []).length; regLobby = []; regPending = null;
       saveUsers(); applyUser(); if (admOn()) admRender();
-      cardToastEl.classList.remove('on');
-      if (p.released_no) cardToast(`카드를 다시 씀<small>이전 ${noLabel(p.released_no)}와의 연결을 끊었어요</small>`, 'ok', 4000);   // 운영자용
+      const again = p.released_no ? `<small>이전 ${noLabel(p.released_no)}와의 연결을 끊었어요</small>` : '';   // 운영자용
+      regNote('ok', `${noLabel(u.no)} 등록 완료${again}`, 3500);
       camHint.textContent = `${noLabel(u.no)} 등록 완료`;
       SFX.play('success');
       stage.dispatchEvent(new CustomEvent('participantregister', { detail: u }));
-      flowRegisterReady(u);
+      if (!entranceOn() || entranceEnded) { clearTimeout(regHomeTimer); regHomeTimer = setTimeout(flowRegisterHome, 2000); }   // 영상이 이미 끝났거나 못 틀었으면
     } catch (e) {
       console.error('[register]', e);
-      cardToast(flowErr(e), 'err', 0); SFX.play('fail');
+      regNote('err', flowErr(e), 0); SFX.play('fail');
     }
   }
-  // 등록 완료 → 촬영 패널이 접히고 화면 전체에 소개 영상(소리 포함)을 한 번 재생 → 끝나면 처음 화면으로. 운영자는 Esc 로 건너뜀
-  const entranceBox = document.getElementById('entranceVideo'), entranceVid = document.getElementById('entranceVid');
+  const entranceBox = document.getElementById('entranceVideo'), entranceVid = document.getElementById('entranceVid'), entranceNote = document.getElementById('entranceNote');
   if (MODE === 'register') { entranceVid.preload = 'auto'; entranceVid.src = ENTRANCE_VIDEO; }   // 키오스크에서는 안 받음
   const entranceOn = () => entranceBox.classList.contains('on');
-  entranceVid.addEventListener('ended', () => { if (entranceOn()) flowRegisterHome(); });
-  entranceVid.addEventListener('error', () => { if (entranceOn()) { console.warn('[entrance] 영상을 재생하지 못함 → 처음 화면'); flowRegisterHome(); } });
-  function flowRegisterReady(u) {
-    clearTimeout(regHomeTimer);
-    closeDlg(photo, () => {
-      photo.classList.remove('cam', 'shot', 'nocam', 'counting', 'flash');
-      if (curUser() !== u) return;   // 그 사이 처음 화면으로 돌아간 경우
-      if (!entranceVid.src) return flowRegisterHome();
-      entranceVid.currentTime = 0;
-      entranceVid.muted = !!window.SFX?.muted;   // M 키로 소리를 꺼 둔 경우
-      entranceBox.classList.add('on'); entranceBox.setAttribute('aria-hidden', 'false');
-      window.BGM?.duck(0, 10 * 60 * 1000);       // 영상 소리와 겹치지 않게 배경음악은 잠시 끔
-      entranceVid.play().catch(() => { entranceVid.muted = true; return entranceVid.play(); })   // 소리 자동재생이 막히면 소리 없이라도
-        .catch(e => { console.warn('[entrance] 영상 자동재생 실패:', e.message); flowRegisterHome(); });
-      const len = Number.isFinite(entranceVid.duration) ? entranceVid.duration : 60;
-      regHomeTimer = setTimeout(flowRegisterHome, (len + 5) * 1000);   // 끝 이벤트가 안 와도 처음 화면으로
-    });
+  let entranceEnded = false, entranceTimer = 0, noteTimer = 0;
+  // 등록 안내: 영상이 떠 있으면 영상 위 띠, 아니면 원래 상단 토스트
+  function regNote(kind, html, ms) {
+    if (!entranceOn()) { entranceNote.classList.remove('on'); return cardToast(html, kind, ms); }
+    cardToastEl.classList.remove('on');
+    entranceNote.innerHTML = html; entranceNote.dataset.kind = kind; entranceNote.classList.add('on');
+    clearTimeout(noteTimer); if (ms) noteTimer = setTimeout(() => entranceNote.classList.remove('on'), ms);
   }
+  function playEntranceVideo() {
+    if (!entranceVid.src) return;
+    entranceEnded = false; clearTimeout(entranceTimer); clearTimeout(regHomeTimer);
+    entranceVid.currentTime = 0;
+    entranceVid.muted = !!window.SFX?.muted;   // M 키로 소리를 꺼 둔 경우
+    entranceBox.classList.add('on'); entranceBox.setAttribute('aria-hidden', 'false');
+    window.BGM?.duck(0, 10 * 60 * 1000);       // 영상 소리와 겹치지 않게 배경음악은 잠시 끔
+    entranceVid.play().catch(() => { entranceVid.muted = true; return entranceVid.play(); })   // 소리 자동재생이 막히면 소리 없이라도
+      .catch(e => { console.warn('[entrance] 영상 자동재생 실패:', e.message); entranceStop(); if (regPending) cardToast('받은 카드를 리더기에 대 주세요', 'ok', 0); });
+    const len = Number.isFinite(entranceVid.duration) ? entranceVid.duration : 60;
+    entranceTimer = setTimeout(entranceDone, (len + 5) * 1000);   // 끝 이벤트가 안 와도
+    closeDlg(photo, () => photo.classList.remove('cam', 'shot', 'nocam', 'counting', 'flash'));   // 영상 뒤에서 촬영창 접기
+  }
+  function entranceDone() {   // 영상 끝: 등록됐으면 처음 화면, 아직 카드를 안 댔으면 마지막 장면에서 기다림
+    if (!entranceOn() || entranceEnded) return;
+    entranceEnded = true; clearTimeout(entranceTimer);
+    if (!regPending) flowRegisterHome();
+    else if (entranceNote.dataset.kind !== 'err') regNote('ok', '받은 카드를 리더기에 대 주세요', 0);
+  }
+  function entranceStop() {
+    clearTimeout(entranceTimer); clearTimeout(noteTimer); entranceEnded = false;
+    if (!entranceOn()) return;
+    entranceBox.classList.remove('on'); entranceBox.setAttribute('aria-hidden', 'true'); entranceNote.classList.remove('on');
+    setTimeout(() => { if (!entranceOn()) entranceVid.pause(); }, 650);
+    window.BGM?.duck(1, 0);
+  }
+  entranceVid.addEventListener('ended', entranceDone);
+  entranceVid.addEventListener('error', () => { if (entranceOn()) { console.warn('[entrance] 영상을 재생하지 못함'); entranceEnded = false; entranceDone(); entranceStop(); } });
   function flowRegisterHome() {   // 운영자가 관리자설정에서 이름을 입력하는 중이면 닫을 때까지 기다림
     if (admOn()) { regHomeTimer = setTimeout(flowRegisterHome, 1000); return; }
     clearTimeout(regHomeTimer);
     resetFlow(); stage.dataset.view = 'home'; jobsEl.setAttribute('aria-hidden', 'true'); playLogoIntro();
-    if (entranceOn()) {   // 홈을 뒤에 깔아 두고 영상을 서서히 걷어냄
-      entranceBox.classList.remove('on'); entranceBox.setAttribute('aria-hidden', 'true');
-      setTimeout(() => { if (!entranceOn()) entranceVid.pause(); }, 650);
-      window.BGM?.duck(1, 0);
-    }
+    entranceStop();   // 홈을 뒤에 깔아 두고 영상을 서서히 걷어냄
   }
 
   // ───── 면접 키오스크 ─────
