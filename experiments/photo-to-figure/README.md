@@ -81,6 +81,7 @@ node experiments/photo-to-figure/run.mjs --photo ~/Desktop/test-person.jpg --ski
 | `TRIPO_TIMEOUT_SEC` | `300` | 이 시간 안에 안 끝나면 실패로 처리 |
 | `TRIPO_FACE_LIMIT` | (없음) | 면(삼각형) 수 상한. 기본은 제한 없음(v3.1에서 약 75만 정점) — 품질을 유지하고 크기는 아래 압축으로 줄임. 문서 권장: 웹 10,000~50,000, v3.x는 20,000 아래 비권장 |
 | `TRIPO_COMPRESS` | (없음) | `geometry` = Tripo 쪽 meshopt 압축. 받은 뒤 Draco로 압축하므로 보통 쓰지 않음 |
+| `FIGURE_GLB_MAX_VERTS` | `300000` | 정점이 이보다 많으면 meshoptimizer로 줄여 저장(텍스처는 그대로). `0` = 줄이지 않음. 아래 "3D 정점 줄이기" |
 | `FIGURE_GLB_COMPRESS` | `draco` | 받은 GLB를 Draco 고정밀(위치 16비트·법선 12비트·UV 14비트)로 압축해 저장. 면 수·텍스처는 그대로. `none` = 원본 저장. 실험 스크립트는 `model.glb`(압축)와 `model-original.glb`를 둘 다 남김 |
 
 ### 이미지 생성 방식
@@ -167,6 +168,21 @@ node experiments/photo-to-figure/worker.mjs                      # 전시 중: �
 - 생성기는 받은 GLB를 Draco 고정밀로 압축해 올립니다(NO23 기준 1.4초). `meta.compression`(`draco-hq`)·`meta.original_bytes`가 남습니다. 압축이 실패하면 원본을 올리고 `meta.compress_error`에 이유를 남깁니다.
 - 1GB면 약 150명분입니다. 더 필요하면 플랜을 올리거나 `TRIPO_TEXTURE_QUALITY`를 조정합니다.
 - **보는 쪽**: three.js `GLTFLoader`에 `DRACOLoader`(디코더 경로 지정)를 연결해야 압축본을 열 수 있습니다. 면접 결과 화면(#74)은 연결해 두었습니다.
+
+### 3D 정점 줄이기
+
+Draco는 파일 크기만 줄이고 그릴 정점 수는 그대로라, 75만 정점 모델은 라즈베리파이 키오스크 결과 화면에서 랙이 심했습니다(2026-11-30 중간전시). 사람·로봇 두 벌을 겹쳐 그리므로 매 프레임 150만 정점입니다. 같은 NO23(NO00) 원본을 meshoptimizer(`simplify`, 오차 한도 0.02)로 줄여 결과 화면과 같은 카메라·조명·크기(520×780)로 비교했습니다.
+
+| 정점 | Draco 고정밀 크기 | 원본과 다른 픽셀 (정면 / 측면, 밝기 차 10↑) | 눈으로 본 차이 |
+| --- | --- | --- | --- |
+| 750,297 (원본) | 6.6MB | — | — |
+| **308,924 (기본값)** | **4.2MB** | **0.51% / 0.48%** | 거의 같음 |
+| 160,534 | 3.2MB | 1.30% / 1.26% | 반바지 밑단·소매 끝 등 옷 색 경계에 작은 깨짐 |
+| 85,329 | 2.7MB | 3.30% / 2.34% | 다리·셔츠 밑단에 털처럼 삐죽한 자국 |
+
+- 생성기는 받은 GLB를 30만 정점 이하로 줄인 뒤 Draco로 압축합니다(NO23 기준 1.5초). `meta.vertices`·`meta.original_vertices`가 남습니다.
+- 이미 Draco로 압축된 파일도 정점이 많으면 다시 줄입니다(기존 Storage 모델 교체용).
+- 실험 스크립트는 줄이거나 압축했으면 받은 그대로를 `model-original.glb`로 남깁니다.
 
 ## 관찰 결과
 
