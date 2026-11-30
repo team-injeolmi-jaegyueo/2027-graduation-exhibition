@@ -2491,8 +2491,26 @@
     return chars;
   }
   function currentScale() { return parseFloat(stage.style.getPropertyValue('--scale')) || 1; }
-  // 3D 캔버스 해상도 = 기기 배율 × 무대 배율 (4K에서 1920 무대를 2배로 키우면 캔버스도 2배로 그려야 흐리지 않음). 부하 때문에 최대 2배
-  function gfxPR() { return Math.min(devicePixelRatio * currentScale(), 2); }
+  // 저사양 모드(라즈베리파이 키오스크): 3D 를 안티앨리어싱 없이 1배 해상도로 그리고, 결과 화면 셰이더를 가볍게(RS_LOW).
+  // 주소 ?gfx=low / ?gfx=high 로 정할 수 있고, 없으면 ARM 리눅스이거나 그래픽 칩이 파이(V3D·VideoCore)·소프트웨어 렌더러면 저사양.
+  // (Chromium 은 UA 를 'Linux x86_64'로 고정하기도 해서 navigator.platform 과 WebGL 렌더러 이름을 같이 봄)
+  const GFX_LOW = (() => {
+    const q = new URLSearchParams(location.search).get('gfx');
+    if (q === 'low' || q === 'high') return q === 'low';
+    let gpu = '';
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        gpu = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+    } catch { /* 판단 못 하면 보통 모드 */ }
+    return /aarch64|arm/i.test(navigator.platform || '') || /V3D|VideoCore|Broadcom|llvmpipe|SwiftShader/i.test(gpu);
+  })();
+  if (GFX_LOW) console.info('[gfx] 저사양 모드: 3D 안티앨리어싱 끔·해상도 1배·결과 화면 셰이더 간단히');
+  // 3D 캔버스 해상도 = 기기 배율 × 무대 배율 (4K에서 1920 무대를 2배로 키우면 캔버스도 2배로 그려야 흐리지 않음). 부하 때문에 최대 2배, 저사양은 1배
+  function gfxPR() { return Math.min(devicePixelRatio * currentScale(), GFX_LOW ? 1 : 2); }
   addEventListener('resize', () => {
     for (const [g, w, h] of [[typeof dtGfx !== 'undefined' && dtGfx, 1140, 680], [typeof rcGfx !== 'undefined' && rcGfx, 1040, 596]])
       if (g && g.renderer) { g.renderer.setPixelRatio(gfxPR()); g.renderer.setSize(w, h, false); }
@@ -3381,7 +3399,7 @@
     if (fig3dGfx) return fig3dGfx;
     const [THREE, { GLTFLoader }, { DRACOLoader }, { RoomEnvironment }] = await Promise.all([
       import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/environments/RoomEnvironment.js')]);
-    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('rsCanvas'), alpha: true, antialias: true });
+    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('rsCanvas'), alpha: true, antialias: !GFX_LOW });
     renderer.setPixelRatio(gfxPR());
     renderer.setSize(FIG3D.w, FIG3D.h, false);
     renderer.setClearColor(0x000000, 0);
@@ -3525,7 +3543,7 @@
     return e;
   }
 
-  // 퍼짐 모드의 로봇화 순서: 판(셰이더 rsPanel 과 같은 보로노이 칸)마다 중심점에서 부드러운 3D 노이즈 값을 구해 겉넓이 기준 순위(0~1)를 매김.
+  // 퍼짐 모드의 로봇화 순서: 판(셰이더 rsNearest 와 같은 보로노이 칸)마다 중심점에서 부드러운 3D 노이즈 값을 구해 겉넓이 기준 순위(0~1)를 매김.
   // 노이즈라서 이웃한 판끼리 덩어리로 몸 여러 곳에 퍼지고, 넓이 기준이라 20%면 겉면의 20%가 로봇.
   // 셰이더는 판 칸 번호로 3D 텍스처(→ { tex, o })에서 순위를 읽어 판 경계에서 정확히 끊김. 정점 rsN 에도 넣음(부품 자리 판정용)
   const FIG3D_SPREAD_FREQ = 5.5;
@@ -3834,22 +3852,34 @@
       return mix(mix(mix(rsJit(i).x, rsJit(i + vec3(1, 0, 0)).x, f.x), mix(rsJit(i + vec3(0, 1, 0)).x, rsJit(i + vec3(1, 1, 0)).x, f.x), f.y),
                  mix(mix(rsJit(i + vec3(0, 0, 1)).x, rsJit(i + vec3(1, 0, 1)).x, f.x), mix(rsJit(i + vec3(0, 1, 1)).x, rsJit(i + vec3(1, 1, 1)).x, f.x), f.y), f.z);
     }
-    float rsPanel(out vec3 rel, out float hc, out float pr) {
-      vec3 q = vRsP / RS_VS, n = floor(q), f = q - n, mr = vec3(0.0), mg = vec3(0.0);
-      float md = 8.0;
+    // 1단계: 가장 가까운 판(n = 칸, mr = 판 중심까지, mg = 그 판의 칸, m2 = 두 번째로 가까운 판 중심까지)과 그 판의 로봇화 순위.
+    // 이것만으로 이 조각이 사람·로봇 중 어느 쪽인지 정해지므로, 버릴 조각은 2단계(경계 거리) 전에 버린다
+    float rsNearest(out vec3 n, out vec3 mr, out vec3 mg, out vec3 m2) {
+      vec3 q = vRsP / RS_VS, f;
+      n = floor(q); f = q - n; mr = vec3(0.0); mg = vec3(0.0); m2 = vec3(2.0);
+      float md = 8.0, md2 = 8.0;
       for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
         vec3 g = vec3(float(i), float(j), float(k)), r = g + rsJit(n + g) - f;
-        float d = dot(r, r); if (d < md) { md = d; mr = r; mg = g; }
+        float d = dot(r, r);
+        if (d < md) { md2 = md; m2 = mr; md = d; mr = r; mg = g; }
+        else if (d < md2) { md2 = d; m2 = r; }
       }
-      md = 8.0;
+      ivec3 ti = ivec3(n + mg - uRsRankO), ts = textureSize(uRsRank, 0);
+      return all(greaterThanEqual(ti, ivec3(0))) && all(lessThan(ti, ts)) ? texelFetch(uRsRank, ti, 0).r : 2.0;
+    }
+    // 2단계: 판 경계까지 거리(키 1 기준). 저사양(RS_LOW)은 두 번째로 가까운 판과의 경계만 봄(이웃 27칸을 다시 훑지 않음)
+    float rsEdge(vec3 n, vec3 mr, vec3 mg, vec3 m2) {
+    #ifdef RS_LOW
+      return dot(.5 * (mr + m2), normalize(m2 - mr)) * RS_VS;
+    #else
+      vec3 f = vRsP / RS_VS - n;
+      float md = 8.0;
       for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
         vec3 g = mg + vec3(float(i), float(j), float(k)), r = g + rsJit(n + g) - f;
         if (dot(mr - r, mr - r) > 1e-5) md = min(md, dot(.5 * (mr + r), normalize(r - mr)));
       }
-      rel = mr; hc = rsJit(n + mg + 31.0).x;
-      ivec3 ti = ivec3(n + mg - uRsRankO), ts = textureSize(uRsRank, 0);
-      pr = all(greaterThanEqual(ti, ivec3(0))) && all(lessThan(ti, ts)) ? texelFetch(uRsRank, ti, 0).r : 2.0;
       return md * RS_VS;
+    #endif
     }
     // 이 조각이 로봇 쪽으로 얼마나 들어와 있는지. 0보다 크면 로봇, 작으면 아직 사람.
     // 높이 모드(uRsMode 0): 스캔 높이 아래가 로봇. 퍼짐 모드(1): 판의 순위(pr, 겉넓이 기준 0~1)가 uRsLine 보다 작으면 로봇이되,
@@ -3874,20 +3904,26 @@
         .replace('#include <common>', '#include <common>\nvarying vec3 vRsP;\nvarying float vRsN;\nattribute float rsN;\nuniform mat4 uRsSpace;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvRsP = (uRsSpace * modelMatrix * vec4(transformed, 1.0)).xyz;\nvRsN = rsN;');
       let fs = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + FIG3D_GLSL)
+        .replace('#include <common>', '#include <common>\n' + (GFX_LOW ? '#define RS_LOW\n' : '') + FIG3D_GLSL)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           // 퍼짐 모드: 판 경계선(약 1.5px). rsSeen = 스캔 고리가 지나가 선이 그어진 곳
           // rsZone = 곧 로봇이 될 둘레(순서가 uRsLine 보다 조금 큰 곳까지) — 피부에 선은 여기에만 그어짐
           // rsLns = 피부 선을 그리는지: 퍼짐 모드 전체 + 높이 모드(50% 이상)에서도 사람으로 남은 쪽(얼굴 등)
           bool rsCy = uRsMode > .5 && uRsLine < .999;
           bool rsLns = rsCy || (${robot ? 'false' : 'true'} && uRsLine > 0.0 && uRsLine < .999);
-          float rsPPx = 99.0, rsSock = 0.0, rsSockRim = 0.0, rsPR = 2.0; vec3 rsRel; float rsHc;
+          float rsPPx = 99.0, rsSock = 0.0, rsSockRim = 0.0, rsPR = 2.0;
+          // 화면 1px 의 표면 길이(거리값의 fwidth 는 판 모서리에서 튀어 선이 점선처럼 끊김). 미분은 discard 전에
+          float rsPw = max(length(fwidth(vRsP)) * .7, 1e-6);
+          vec3 rsN0 = vec3(0.0), rsMr = vec3(0.0), rsMg = vec3(0.0), rsM2 = vec3(2.0);
+          if (rsLns) rsPR = rsNearest(rsN0, rsMr, rsMg, rsM2);
+          // 사람·로봇 두 벌이 같은 자리에 겹쳐 그려지므로, 이 벌에 안 보일 조각은 무거운 계산 전에 버림
+          vec3 rsCell; float rsA = rsAge(rsCell, rsPR);
+          if (${robot ? 'rsA <= 0.0' : 'rsA > 0.0'}) discard;
           if (rsLns) {
-            // 화면 1px 의 표면 길이로 나눠 px 로(거리값의 fwidth 는 판 모서리에서 튀어 선이 점선처럼 끊김)
-            float rsPw = max(length(fwidth(vRsP)) * .7, 1e-6);
-            float rsED = rsPanel(rsRel, rsHc, rsPR); rsPPx = rsED / rsPw;
+            rsPPx = rsEdge(rsN0, rsMr, rsMg, rsM2) / rsPw;
             // 소켓 자국: 판 몇 개(1/7)에만 중심 근처 작은 네모 홈
-            float rsBox = max(max(abs(rsRel.x), abs(rsRel.y)), abs(rsRel.z)) - .13, rsBw = rsPw / RS_VS;
+            float rsHc = rsJit(rsN0 + rsMg + 31.0).x;
+            float rsBox = max(max(abs(rsMr.x), abs(rsMr.y)), abs(rsMr.z)) - .13, rsBw = rsPw / RS_VS;
             float rsOn = step(rsHc, .27);
             rsSock = rsOn * (1.0 - smoothstep(-rsBw, rsBw, rsBox));
             rsSockRim = rsOn * (1.0 - smoothstep(0.0, 1.5 * rsBw, abs(rsBox + 1.2 * rsBw)));
@@ -3899,12 +3935,15 @@
           float rsGrow = 0.0, rsTip = 0.0;
           if (rsLns) {
             // 문턱: 20%면 몇 가닥, 50%쯤 얼굴의 절반, 90%쯤 대부분(노이즈 값은 .5 근처에 몰려 있음)
-            float rsRev = .4 + uRsLine * .4, rsOrd = rsVN(vRsP * 6.0) * .8 + rsVN(vRsP * 15.0 + 3.0) * .2 - .3 * rsZone;
+            float rsRev = .4 + uRsLine * .4;
+          #ifdef RS_LOW
+            float rsOrd = rsVN(vRsP * 6.0) * .8 + .1 - .3 * rsZone;   // 저사양: 잔물결(두 번째 노이즈)은 평균값으로
+          #else
+            float rsOrd = rsVN(vRsP * 6.0) * .8 + rsVN(vRsP * 15.0 + 3.0) * .2 - .3 * rsZone;
+          #endif
             rsGrow = rsSeen * (1.0 - smoothstep(rsRev - .02, rsRev, rsOrd));
             rsTip = rsSeen * smoothstep(rsRev - .06, rsRev - .01, rsOrd) * (1.0 - smoothstep(rsRev - .01, rsRev, rsOrd)) * uRsGrow;   // 다 자라면 빛은 꺼지고 짙은 선만
           }
-          vec3 rsCell; float rsA = rsAge(rsCell, rsPR);
-          if (${robot ? 'rsA <= 0.0' : 'rsA > 0.0'}) discard;
           // 경계 관절 링(로봇 쪽 띠): 위아래 가장자리는 어둡게 해 도드라져 보이게.
           // 퍼짐 모드는 패치 테두리를 화면 기준 3~4px 띠로(순서값은 표면마다 기울기가 달라 높이처럼 일정한 폭이 안 나옴)
           float rsLn = rsCy ? rsPLn : rsSeamLine();
@@ -3954,7 +3993,7 @@
           totalEmissiveRadiance += rsSock * rsGrow * rsZone * vec3(.25, .7, 1.0) * (.15 + .5 * rsFlow);`);
       sh.fragmentShader = fs;
     };
-    m.customProgramCacheKey = () => robot ? 'rs-robot' : 'rs-human';
+    m.customProgramCacheKey = () => (robot ? 'rs-robot' : 'rs-human') + (GFX_LOW ? '-low' : '');
     m.needsUpdate = true;
     return m;
   }
@@ -3962,7 +4001,9 @@
   // 로봇 재질: 팀 로봇처럼 반들한 플라스틱(색·패널·빛은 fig3dSplit 셰이더에서)
   function fig3dRobotMaterial(src) {
     const { THREE } = fig3dGfx;
-    return fig3dSplit(new THREE.MeshPhysicalMaterial({ map: src.map || null, normalMap: src.normalMap || null, metalness: 0, roughness: .42, clearcoat: .6, clearcoatRoughness: .25 }), true);
+    const base = { map: src.map || null, normalMap: src.normalMap || null, metalness: 0, roughness: .42 };
+    // 저사양은 겉 코팅(clearcoat) 없이 — 조명 계산이 한 겹 줄어듦
+    return fig3dSplit(GFX_LOW ? new THREE.MeshStandardMaterial(base) : new THREE.MeshPhysicalMaterial({ ...base, clearcoat: .6, clearcoatRoughness: .25 }), true);
   }
 
   function fig3dDispose(m) {
@@ -4009,6 +4050,17 @@
     return m;
   }
 
+  // 셰이더를 결과 화면 전에 미리 컴파일(파이에서는 처음 그릴 때 몇 초씩 멈춤). 변신 때 붙는 부품도 잠깐 보이게 해 같이 준비
+  async function fig3dWarm(m) {
+    const { renderer, scene, camera } = fig3dGfx, shown = [];
+    m.parts.forEach(st => st.items.forEach(it => { if (!it.pivot.visible) { it.pivot.visible = true; shown.push(it.pivot); } }));
+    const t0 = performance.now();
+    try { await renderer.compileAsync(scene, camera); }
+    catch (err) { console.warn('[figure3d] 셰이더 미리 준비 실패(처음 그릴 때 준비함)', err); }
+    finally { shown.forEach(p => { p.visible = false; }); }
+    console.info(`[figure3d] 셰이더 준비 ${((performance.now() - t0) / 1000).toFixed(1)}초`);
+  }
+
   // 체험자 u 의 3D 를 불러옴 → 모델 또는 null. 실패·아직 없음은 저장하지 않아 다음에 다시 시도
   function fig3dLoad(u) {
     const key = fig3dKey(u);
@@ -4021,7 +4073,7 @@
       const g = await fig3dInit();
       const [gltf, robot] = await Promise.all([g.loader.loadAsync(url), g.robotP]);
       const m = fig3dBuild(gltf, key, robot);
-      if (m) console.info(`[figure3d] 3D 모델 준비 ${((performance.now() - t0) / 1000).toFixed(1)}초`);
+      if (m) { await fig3dWarm(m); console.info(`[figure3d] 3D 모델 준비 ${((performance.now() - t0) / 1000).toFixed(1)}초`); }
       return m;
     })().catch(err => { console.warn('[figure3d] 3D 모델을 불러오지 못해 기본 그림을 씀', err); return null; })
       .finally(() => fig3dLoading.delete(key));
@@ -4211,7 +4263,7 @@
     const [THREE, { GLTFLoader }, { DRACOLoader }, { RoomEnvironment }, SkeletonUtils] = await Promise.all([
       import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'),
       import('three/addons/environments/RoomEnvironment.js'), import('three/addons/utils/SkeletonUtils.js')]);
-    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('dtCanvas'), alpha: true, antialias: true });
+    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('dtCanvas'), alpha: true, antialias: !GFX_LOW });
     renderer.setPixelRatio(gfxPR());
     renderer.setSize(1140, 680, false);
     renderer.setScissorTest(true);
@@ -4589,7 +4641,7 @@
         import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js'), import('three/addons/environments/RoomEnvironment.js')]);
       const canvas = document.createElement('canvas');
       canvas.className = 'rc-canvas';
-      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !GFX_LOW });
       renderer.setPixelRatio(gfxPR());
       renderer.setSize(1040, 596, false);
       renderer.setClearColor(0x000000, 0);
