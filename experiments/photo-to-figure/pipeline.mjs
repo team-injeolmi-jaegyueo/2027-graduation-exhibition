@@ -33,6 +33,8 @@ export function config(env = process.env) {
     tripoCompress: env.TRIPO_COMPRESS || null,
     // 받은 GLB 압축: 'draco' = 고정밀 Draco(glb.mjs), 'none' = 그대로. NO23 시험 43.6MB → 6.6MB
     glbCompress: env.FIGURE_GLB_COMPRESS || 'draco',
+    // 정점이 이보다 많으면 줄여서 저장(0 = 그대로). 75만 정점은 라즈베리파이 결과 화면에서 랙이 심함(glb.mjs)
+    glbMaxVertices: env.FIGURE_GLB_MAX_VERTS != null && env.FIGURE_GLB_MAX_VERTS !== '' ? Number(env.FIGURE_GLB_MAX_VERTS) : 300000,
     tripoTimeoutMs: Number(env.TRIPO_TIMEOUT_SEC || 300) * 1000,
     pollMs: Number(env.TRIPO_POLL_MS || 2000), // 문서 권장: 2초마다, 초당 1회 이하
   };
@@ -243,12 +245,12 @@ export async function run({ photoPath, masterPath, outDir, imagePath = null, ski
     const s = Date.now();
     const { glb: raw, preview, taskId, credits } = await makeModel(png, cfg, log);
     const { compressGlb } = await import('./glb.mjs'); // 3D 만들 때만 압축 패키지를 불러옴(npm install 필요)
-    const { glb, compression } = await compressGlb(raw, cfg.glbCompress);
+    const { glb, compression, vertices, originalVertices } = await compressGlb(raw, cfg.glbCompress, { maxVertices: cfg.glbMaxVertices });
     await writeFile(path.join(outDir, 'model.glb'), glb);
-    if (compression) await writeFile(path.join(outDir, 'model-original.glb'), raw);
+    if (glb !== raw) await writeFile(path.join(outDir, 'model-original.glb'), raw);
     if (preview) await writeFile(path.join(outDir, 'tripo-preview.png'), preview);
-    report.steps.model = { seconds: (Date.now() - s) / 1000, taskId, credits, bytes: glb.length, originalBytes: raw.length, compression };
-    log(`   완료 ${report.steps.model.seconds.toFixed(1)}초, ${credits ?? '?'} 크레딧 → model.glb ${(glb.length / 1e6).toFixed(1)}MB${compression ? ` (${compression}, 원본 ${(raw.length / 1e6).toFixed(1)}MB → model-original.glb)` : ''}`);
+    report.steps.model = { seconds: (Date.now() - s) / 1000, taskId, credits, bytes: glb.length, originalBytes: raw.length, compression, vertices, originalVertices };
+    log(`   완료 ${report.steps.model.seconds.toFixed(1)}초, ${credits ?? '?'} 크레딧 → model.glb ${(glb.length / 1e6).toFixed(1)}MB${compression ? ` (${compression}, 원본 ${(raw.length / 1e6).toFixed(1)}MB → model-original.glb)` : ''}${vertices != null ? `, 정점 ${originalVertices.toLocaleString()} → ${vertices.toLocaleString()}` : ''}`);
   }
 
   report.totalSeconds = (Date.now() - t0) / 1000;
