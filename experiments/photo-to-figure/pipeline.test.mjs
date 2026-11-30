@@ -64,7 +64,7 @@ function mockServer({ taskStates = ['queued', 'running', 'success'], openaiStatu
   return new Promise((r) => server.listen(0, () => {
     const base = `http://localhost:${server.address().port}`;
     // 가짜 서버의 GLB 는 진짜 GLB 가 아니라 압축을 끔 (압축은 glb.test.mjs)
-    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2', FIGURE_GLB_COMPRESS: 'none' });
+    const cfg = config({ OPENAI_API_KEY: 'sk-test', TRIPO_API_KEY: 'tsk-test', OPENAI_BASE_URL: `${base}/openai`, TRIPO_BASE_URL: `${base}/tripo`, TRIPO_POLL_MS: '5', TRIPO_TIMEOUT_SEC: '2', FIGURE_GLB_COMPRESS: 'none', FIGURE_GLB_MAX_VERTS: '0' });
     r({ server, cfg, seen });
   }));
 }
@@ -192,6 +192,8 @@ test('면 수 제한은 기본 없음, TRIPO_FACE_LIMIT·TRIPO_COMPRESS 로 켬,
   assert.equal(config({}).tripoCompress, null);
   assert.equal(config({}).glbCompress, 'draco');
   assert.equal(config({ FIGURE_GLB_COMPRESS: 'none' }).glbCompress, 'none');
+  assert.equal(config({}).glbMaxVertices, 300000);
+  assert.equal(config({ FIGURE_GLB_MAX_VERTS: '0' }).glbMaxVertices, 0);
   assert.equal(config({ TRIPO_FACE_LIMIT: '0' }).tripoFaceLimit, null);
   assert.equal(config({ TRIPO_FACE_LIMIT: '30000', TRIPO_COMPRESS: 'geometry' }).tripoFaceLimit, 30000);
   assert.equal(config({ TRIPO_COMPRESS: 'geometry' }).tripoCompress, 'geometry');
