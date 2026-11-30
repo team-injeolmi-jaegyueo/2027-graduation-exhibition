@@ -2907,7 +2907,8 @@
   function portraitFrom(dataUrl) {   // 저장된 원본 사진에서 프로필 사진 만들기(키오스크에서 불러올 때)
     return new Promise(r => { if (!dataUrl) return r(null); const im = new Image(); im.onload = () => r(cropPortrait(im, im.naturalWidth, im.naturalHeight)); im.onerror = () => r(null); im.src = dataUrl; });
   }
-  const profilePhoto = () => (hadCam && (portraitPhoto || capturedPhoto)) || AVATAR;
+  // 키오스크 배지는 실물 사진 대신 2D 토이 이미지만 씀(loadToyFace) — 그 전까지는 빈 얼굴
+  const profilePhoto = () => (MODE !== 'kiosk' && hadCam && (portraitPhoto || capturedPhoto)) || AVATAR;
   async function startCam() {
     photo.classList.remove('shot', 'nocam', 'counting');
     camHint.textContent = '얼굴과 어깨를 가이드 안에 맞춘 뒤 촬영 버튼을 눌러주세요';
@@ -3097,24 +3098,33 @@
     stage.dispatchEvent(new CustomEvent('figureready', { detail: figureUrl }));
   }
   stage.addEventListener('photocaptured', e => { if (hadCam && e.detail) requestFigure(e.detail); });
-  // 키오스크(#81): 중앙 PC 생성기(#23)가 DB 에 저장한 토이 이미지(toy_2d, meta.url = 서명 URL)로 배지 얼굴 교체.
-  // 아직 없거나(만드는 중·실패) 불러오지 못하면 촬영 사진 그대로
+  // 키오스크(#81): 배지 얼굴은 중앙 PC 생성기(#23)가 DB 에 저장한 토이 이미지(toy_2d, meta.url = 서명 URL)만 씀 — 실물 사진은 안 보임.
+  // 아직 없으면(만드는 중·생성기가 꺼져 있었음) 빈 얼굴에 '만드는 중' 링을 두고 몇 초마다 다시 확인해, 생기는 대로 바꿈
+  const TOY_POLL_MS = 4000, TOY_WAIT_MS = 10 * 60 * 1000;
   async function loadToyFace(u) {
     const PSx = window.Participants;
-    if (!u || !PSx?.ready || !(u.mediaKinds || []).includes('toy_2d')) return;
-    const run = figureRun;
-    try {
-      const m = await PSx.media(u.id, 'toy_2d'), url = m?.status === 'ready' && m.meta?.url;
-      if (!url) return console.info(`[figure] ${noLabel(u.no)} 토이 이미지 없음(${m?.status || '없음'}) → 촬영 사진`);
-      if (m.meta.url_expires_at && Date.parse(m.meta.url_expires_at) < Date.now()) return console.warn('[figure] 토이 이미지 주소가 만료됨 → 촬영 사진');
-      await new Promise((ok, no) => { const im = new Image(); im.onload = ok; im.onerror = () => no(new Error('이미지를 받지 못함')); im.src = url; });
-      if (run !== figureRun || curId !== u.id) return;   // 그새 다른 체험자로 바뀜
-      figureUrl = url;
-      showFigure();
-      console.info(`[figure] ${noLabel(u.no)} 배지 얼굴을 토이 이미지로`);
-    } catch (e) {
-      if (run === figureRun) console.warn('[figure] 토이 이미지를 불러오지 못해 촬영 사진 유지:', e.message);
+    if (!u || !PSx?.ready) return;
+    const run = figureRun, until = Date.now() + TOY_WAIT_MS, alive = () => run === figureRun && curId === u.id;
+    let said = false;
+    while (alive()) {
+      try {
+        const m = await PSx.media(u.id, 'toy_2d'), url = m?.status === 'ready' && m.meta?.url;
+        if (url && m.meta.url_expires_at && Date.parse(m.meta.url_expires_at) < Date.now()) { console.warn('[figure] 토이 이미지 주소가 만료됨'); break; }
+        if (url) {
+          await new Promise((ok, no) => { const im = new Image(); im.onload = ok; im.onerror = () => no(new Error('이미지를 받지 못함')); im.src = url; });
+          if (!alive()) return;   // 그새 다른 체험자로 바뀜
+          figureUrl = url; profile.classList.remove('gen');
+          showFigure();
+          console.info(`[figure] ${noLabel(u.no)} 배지 얼굴을 토이 이미지로`);
+          return;
+        }
+        if (!said) { said = true; console.info(`[figure] ${noLabel(u.no)} 토이 이미지 기다리는 중(${m?.status || '없음'})`); }
+      } catch (e) { console.warn('[figure] 토이 이미지 확인 실패, 다시 시도:', e.message); }
+      if (Date.now() > until) { console.warn(`[figure] ${noLabel(u.no)} 토이 이미지 대기 시간 초과`); break; }
+      profile.classList.add('gen');
+      await wait(TOY_POLL_MS);
     }
+    if (run === figureRun) profile.classList.remove('gen');
   }
 
   /* ───────── NFC 카드 태그: 사진 촬영 후 인성 영역 안내 전 (Figma 879:918) ─────────
@@ -5301,7 +5311,7 @@
     toPicked(jobId);
     document.getElementById('profileJob').textContent = stage.dataset.job && JOBS.find(j => j.id === stage.dataset.job).name + ' 직무';
     profileImg.src = profilePhoto();
-    profileImg.style.transform = capturedPhoto && hadCam ? '' : 'none';
+    profileImg.style.transform = capturedPhoto && hadCam && MODE !== 'kiosk' ? '' : 'none';
     profile.classList.add('landed');
     renderSection(0); section.setAttribute('aria-hidden', 'false');
     stage.dataset.section = 'on';
@@ -5595,7 +5605,7 @@
     curId = u.id; saveUsers(); applyUser();
     flowRestoreAnswers(u);
     toSectionDirect(u.job || 'design');
-    profileImg.parentElement.classList.toggle('ph', !hadCam);
+    profileImg.parentElement.classList.add('ph');   // 실물 사진은 안 보임
     const toy = loadToyFace(u);   // 배지 얼굴을 AI 토이 이미지로(있으면, #81)
     stage.dataset.person = u.no;
     document.querySelector('#secStart span').textContent = '카드를 대 주세요';
